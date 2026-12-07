@@ -36,6 +36,13 @@ html, body {
 
 body { overflow-x: hidden; }
 
+/* barras de scroll oscuras (pagina, listas y JSON) */
+* { scrollbar-width: thin; scrollbar-color: rgba(0, 255, 163, 0.32) transparent; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(0, 255, 163, 0.28); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(0, 255, 163, 0.5); }
+
 a { color: var(--neon); text-decoration: none; }
 button { font-family: inherit; }
 .hidden { display: none !important; }
@@ -656,7 +663,16 @@ pre.json {
 
 /* ------------------------------- admin ----------------------------- */
 .table-wrap { overflow-x: auto; border-radius: 14px; border: 1px solid var(--line-soft); }
-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 760px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 700px; }
+
+/* la columna del usuario queda fija al hacer scroll horizontal en movil */
+th:first-child, td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #06141b;
+  box-shadow: 6px 0 12px -8px rgba(0, 0, 0, 0.9);
+}
 th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
 th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); background: rgba(255, 255, 255, 0.03); }
 tr:last-child td { border-bottom: 0; }
@@ -731,27 +747,49 @@ td .mini { display: flex; gap: 6px; flex-wrap: wrap; }
   transition: transform 0.35s cubic-bezier(0.2, 1.2, 0.4, 1);
   max-width: calc(100vw - 40px);
   text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.toast.show { transform: translate(-50%, 0); }
+.toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
 .toast.error { border-color: rgba(255, 77, 109, 0.5); color: #ff9fb2; }
 
 /* ------------------------------ responsive ------------------------- */
 @media (max-width: 980px) {
   .auth-screen { grid-template-columns: 1fr; padding-top: 26px; gap: 18px; }
-  .auth-art { height: 240px; order: 2; }
+  .auth-art { height: 190px; order: 2; mask-image: none; }
   .auth-card { order: 1; }
+  .giant-w { font-size: 140px; }
+  .word-track { font-size: 26px; }
+  .word-track.fast { display: none; }
   .main-nav { order: 3; width: 100%; margin-left: 0; justify-content: center; }
   .topbar { justify-content: space-between; }
 }
 
 @media (max-width: 560px) {
   .brand-name { font-size: 21px; }
-  .view { padding-bottom: 140px; }
+  .view { padding-bottom: 150px; }
   .player { right: 10px; left: 10px; bottom: 10px; width: auto; }
   .quota-row { flex-wrap: wrap; }
   .quota-row .q-name { width: 100%; }
   .quota-num { width: auto; }
+
+  /* topbar compacta: nav en una sola fila deslizable */
+  .topbar { gap: 8px; padding: 10px 12px; }
+  .user-chip { padding: 4px; }
+  .user-chip div { display: none; }
+  .main-nav { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; width: 100%; scrollbar-width: none; }
+  .main-nav::-webkit-scrollbar { display: none; }
+  .nav-btn { padding: 8px 12px; font-size: 12.5px; white-space: nowrap; }
+
+  /* estadisticas en 2 columnas */
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat { padding: 14px; }
+  .stat .stat-value { font-size: 24px; }
+  .stat .stat-label { font-size: 10.5px; }
+  .section-title { font-size: 19px; }
+  .card { padding: 18px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

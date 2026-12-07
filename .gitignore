@@ -5,3 +5,5 @@ tmp/
 .env
 *.log
 .DS_Store
+shots/
+public/avatars/

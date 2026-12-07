@@ -47,6 +47,14 @@ function baseUrl(req) {
   return `${req.protocol}://${req.get('host')}`;
 }
 
+/**
+ * Base para los enlaces de descarga: si hay PUBLIC_URL se usa, si no se
+ * devuelven rutas relativas para que funcionen detras de cualquier proxy.
+ */
+function linkBase() {
+  return process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/$/, '') : '';
+}
+
 function ok(res, result, extra = {}) {
   res.json({ status: true, creator: OWNER.name, ...extra, result });
 }
@@ -496,8 +504,7 @@ app.get(
     const url = req.query.url || req.query.q || req.query.id;
     if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
     const info = await youtube.ytmp3(url);
-    const base = baseUrl(req);
-    const fileUrl = `${base}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    const fileUrl = `${linkBase()}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
     return {
       title: info.title,
       videoId: info.videoId,
@@ -566,7 +573,6 @@ app.get(
     const url = req.query.url || req.query.q || req.query.id;
     if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
     const info = await youtube.ytmp4(url);
-    const base = baseUrl(req);
     return {
       title: info.title,
       videoId: info.videoId,
@@ -576,7 +582,7 @@ app.get(
       format: 'mp4',
       quality: info.quality,
       source: info.source,
-      download_url: `${base}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
+      download_url: `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
       direct_url: info.video_url,
       fileName: `${youtube.sanitize(info.title)}.mp4`,
     };

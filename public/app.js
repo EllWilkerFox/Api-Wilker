@@ -75,6 +75,13 @@ function planBadge(plan) {
   return `<span class="badge ${plan}">${esc(label)}</span>`;
 }
 
+function changesLabel(user) {
+  if (!user) return '0';
+  if (user.role === 'admin') return 'Ilimitado';
+  if (['premium', 'pro', 'superpro'].includes(user.plan)) return 'Ilimitado';
+  return String(user.apikeyChangesLeft ?? 0);
+}
+
 function timeLeft(iso) {
   if (!iso) return null;
   const ms = new Date(iso).getTime() - Date.now();
@@ -229,6 +236,11 @@ async function loadShop() {
     if (state.view === 'shop') render();
   } catch (err) {
     console.warn(err.message);
+    const view = $('#view');
+    if (state.view === 'shop') {
+      view.innerHTML = `<div class="card"><p>No se pudo cargar la tienda: ${esc(err.message)}</p>
+        <button class="btn btn-primary btn-sm" style="margin-top:12px" data-act="reload-shop">Reintentar</button></div>`;
+    }
   }
 }
 
@@ -247,13 +259,14 @@ async function loadLeaderboard() {
 function usageList() {
   const endpoints = (state.catalog?.endpoints || []).filter((ep) => ep.quota);
   const counts = new Map((state.usage?.endpoints || []).map((e) => [e.endpoint, e]));
+  const unlimitedUser = state.user?.dailyLimit === null || state.usage?.unlimited === true;
   return endpoints.map((ep) => {
     const info = counts.get(ep.id);
     return {
       name: ep.name,
       used: info?.used || 0,
       limit: info?.limit ?? state.user?.dailyLimit ?? 100,
-      unlimited: info?.limit === null,
+      unlimited: unlimitedUser || info?.limit === null,
     };
   });
 }
@@ -314,7 +327,10 @@ function renderDashboard() {
         <button class="btn btn-sm btn-ghost" data-act="toggle-key">Ver</button>
         <button class="btn btn-sm btn-primary" data-act="copy-key">Copiar</button>
       </div>
-      <p style="margin-top:12px">Cambios de key disponibles: <strong style="color:var(--neon)">${esc(String(user.apikeyChangesLeft))}</strong></p>
+      <p style="margin-top:12px">Cambios de key disponibles: <strong style="color:var(--neon)">${esc(changesLabel(user))}</strong></p>
+      <p style="margin-top:14px;margin-bottom:8px;color:var(--muted);font-size:12.5px">Prueba rápida:</p>
+      <div class="keybox" style="border-style:solid;font-size:11.5px">curl "${location.origin}/api/health" -H "x-api-key: ${esc(user.apiKey.slice(0, 14))}…"</div>
+      <div style="margin-top:14px"><button class="btn btn-sm btn-ghost" data-act="goto-endpoints">Ver todos los endpoints →</button></div>
     </div>
 
     <div class="card">
@@ -468,7 +484,11 @@ function openTestModal(ep) {
         return;
       }
       const data = await res.json();
-      const download = data?.result?.download_url || data?.result?.video?.no_watermark || data?.result?.downloadUrl;
+      const download =
+        data?.result?.download_url ||
+        data?.result?.video?.no_watermark ||
+        data?.result?.matched?.download_url ||
+        data?.result?.downloadUrl;
       output.innerHTML = `
         <p class="hint" style="text-align:left;margin-top:16px">
           <strong style="color:${res.ok ? 'var(--neon)' : 'var(--danger)'}">HTTP ${res.status}</strong> · ${ms} ms
@@ -547,6 +567,7 @@ async function buyPlan(plan) {
     applyUser();
     toast(data.message || 'Plan activado');
     render();
+    loadShop();
     loadMe();
   } catch (err) {
     toast(err.message, 'error');
@@ -641,7 +662,7 @@ function renderProfile() {
         <span class="key-text">${esc(user.apiKey)}</span>
         <button class="btn btn-sm btn-ghost" data-act="copy-key">Copiar</button>
       </div>
-      <p style="margin-top:10px">Cambios restantes: <strong style="color:var(--neon)">${esc(String(user.apikeyChangesLeft))}</strong></p>
+      <p style="margin-top:10px">Cambios restantes: <strong style="color:var(--neon)">${esc(changesLabel(user))}</strong></p>
     </div>
   </div>
 
@@ -651,7 +672,8 @@ function renderProfile() {
       user.dailyLimit ? user.dailyLimit + ' solicitudes por endpoint al día' : 'solicitudes ilimitadas'
     }</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-      <button class="btn btn-primary" data-act="goto-shop">Mejorar plan</button>
+      ${user.role === 'admin' ? '' : '<button class="btn btn-primary" data-act="goto-shop">Mejorar plan</button>'}
+      <button class="btn btn-ghost" data-act="goto-endpoints">Endpoints</button>
       <a class="btn btn-ghost" href="https://wa.me/584125877491" target="_blank" rel="noopener">Soporte por WhatsApp</a>
     </div>
   </div>`;
@@ -730,11 +752,13 @@ function renderAdminUsers(users) {
           ${u.banned ? '<span class="badge" style="background:rgba(255,77,109,.15);color:#ff8ba0">suspendido</span>' : ''}
         </td>
         <td>
-          <select class="select-mini" data-act="plan">
-            ${['free', 'premium', 'pro', 'superpro']
-              .map((p) => `<option value="${p}" ${u.plan === p ? 'selected' : ''}>${p}</option>`)
-              .join('')}
-          </select>
+          ${u.role === 'admin'
+            ? '<span class="badge admin">Owner</span>'
+            : `<select class="select-mini" data-act="plan">
+                ${['free', 'premium', 'pro', 'superpro']
+                  .map((p) => `<option value="${p}" ${u.plan === p ? 'selected' : ''}>${p}</option>`)
+                  .join('')}
+              </select>`}
         </td>
         <td>
           <div class="mini">
@@ -749,8 +773,10 @@ function renderAdminUsers(users) {
           <div class="mini">
             <button class="btn btn-sm btn-ghost" data-act="set-coins">Fijar coins</button>
             <button class="btn btn-sm btn-ghost" data-act="password">Clave</button>
-            <button class="btn btn-sm btn-ghost" data-act="ban">${u.banned ? 'Activar' : 'Suspender'}</button>
-            <button class="btn btn-sm btn-danger" data-act="delete">Eliminar</button>
+            ${u.role === 'admin'
+              ? ''
+              : `<button class="btn btn-sm btn-ghost" data-act="ban">${u.banned ? 'Activar' : 'Suspender'}</button>
+                 <button class="btn btn-sm btn-danger" data-act="delete">Eliminar</button>`}
           </div>
         </td>
       </tr>`
@@ -827,6 +853,16 @@ $('#view').addEventListener('click', async (event) => {
   }
   if (act === 'goto-shop') {
     go('shop');
+    return;
+  }
+  if (act === 'goto-endpoints') {
+    go('endpoints');
+    return;
+  }
+  if (act === 'reload-shop') {
+    state.shop = null;
+    render();
+    loadShop();
     return;
   }
   if (act === 'reload-users') {
