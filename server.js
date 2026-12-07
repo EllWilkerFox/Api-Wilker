@@ -545,6 +545,8 @@ app.get('/api/health', (req, res) => {
       node: process.version,
       users: store.getDb().users.length,
       database: store.usingCloud() ? 'upstash' : 'local',
+      databaseConfig: store.diagnostics().config,
+      databaseError: store.diagnostics().error,
       ffmpeg: Boolean(youtube.ffmpegPath),
       time: new Date().toISOString(),
     },
@@ -843,6 +845,11 @@ async function start() {
     console.log(`\n  API WILKER v1.0.0  ->  http://localhost:${PORT}`);
     console.log(`  Owner: ${OWNER.name} | Admin: ${ADMIN.email}`);
     console.log(`  Almacenamiento: ${store.usingCloud() ? 'Upstash + cache local' : 'solo data/db.json'}`);
+    if (!store.usingCloud()) {
+      const diag = store.diagnostics();
+      console.log(`  Upstash: url=${diag.config.url} (${diag.config.urlScheme}) token=${diag.config.token}`);
+      if (diag.error) console.log(`  Upstash motivo: ${diag.error}`);
+    }
     console.log(`  ffmpeg: ${youtube.ffmpegPath ? 'ok' : 'no disponible'}\n`);
   });
 

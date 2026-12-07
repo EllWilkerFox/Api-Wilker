@@ -27,6 +27,26 @@ function isEnabled() {
   return Boolean(config());
 }
 
+/** Solo dice si las variables estan y como se ven: nunca devuelve su valor. */
+function diagnose() {
+  const rawUrl = String(process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const rawToken = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  let scheme = null;
+  try {
+    scheme = new URL(rawUrl).protocol.replace(':', '');
+  } catch {
+    scheme = null;
+  }
+  const quoted = (v) => /^['"]|['"]$/.test(v);
+  return {
+    url: rawUrl ? 'ok' : 'falta',
+    token: rawToken ? 'ok' : 'falta',
+    urlScheme: scheme || (rawUrl ? 'invalida' : 'falta'),
+    urlWithQuotes: quoted(rawUrl),
+    tokenWithQuotes: quoted(rawToken),
+  };
+}
+
 function init() {
   if (initialized) return config();
   initialized = true;
@@ -89,4 +109,4 @@ async function saveState(state) {
 
 async function close() {}
 
-module.exports = { init, isEnabled, loadState, saveState, close };
+module.exports = { init, isEnabled, diagnose, loadState, saveState, close };

@@ -14,6 +14,7 @@ const CLOUD_DEBOUNCE = 1000;
 
 let secretKeyCache = null;
 let cloudEnabled = false;
+let lastCloudError = null;
 let syncTimer = null;
 let syncInFlight = null;
 let syncPending = false;
@@ -194,6 +195,7 @@ async function flushCloud() {
       await upstash.saveState(db);
       return true;
     } catch (err) {
+      lastCloudError = err.message;
       if (Date.now() - lastCloudErrorAt > 15000) {
         lastCloudErrorAt = Date.now();
         console.error('[upstash] no se pudo guardar:', err.message);
@@ -231,6 +233,7 @@ async function init() {
     } catch (err) {
       // No sobrescribir un estado remoto que no pudimos leer.
       cloudEnabled = false;
+      lastCloudError = err.message;
       console.error('[store] Upstash no disponible, se usa solo el archivo local:', err.message);
     }
   }
@@ -308,6 +311,15 @@ function getDb() {
 
 function usingCloud() {
   return cloudEnabled;
+}
+
+/** Estado de la base de datos sin exponer credenciales. */
+function diagnostics() {
+  return {
+    database: cloudEnabled ? 'upstash' : 'local',
+    config: upstash.diagnose(),
+    error: lastCloudError,
+  };
 }
 
 function findUser(predicate) {
@@ -434,6 +446,7 @@ module.exports = {
   flush,
   close,
   usingCloud,
+  diagnostics,
   load,
   save,
   getDb,
