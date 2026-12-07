@@ -29,8 +29,28 @@ Variables opcionales:
 | `TIKTOK_PROXY_URL`  | Proxy residencial opcional para TikTok (`http://user:pass@host:port`) |
 | `TIKTOK_COOKIE`     | Cookies de TikTok opcionales para buscar desde IPs bloqueadas |
 | `FACEBOOK_COOKIE`   | Cookies de Facebook opcionales para videos con restricción |
+| `UPSTASH_REDIS_REST_URL` | URL REST de la base de datos Upstash |
+| `UPSTASH_REDIS_REST_TOKEN` | Token REST de la base de datos Upstash |
 
 Los datos se guardan en `data/db.json` (usuarios, sesiones, cuotas) y las fotos en `public/avatars/`.
+
+### Base de datos Upstash Redis (gratis)
+
+Render free borra el disco al reiniciar. Con **Upstash Redis** el estado completo (usuarios, sesiones,
+API keys, cuotas, planes y coins) queda en la nube. Es una base clave-valor: guarda todo el estado como un
+JSON en una sola clave, sin tablas ni SQL.
+
+1. Crea una cuenta gratis en [console.upstash.com](https://console.upstash.com/) (no pide tarjeta).
+2. Crea una base **Redis** y elige la región más cercana.
+3. Abre la base y entra en **REST API**.
+4. Copia `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
+5. En Render, abre tu servicio → **Environment** y crea esas dos variables con sus valores.
+6. Guarda y redeploy. En `/api/health` debe aparecer `"database": "upstash"`.
+
+El plan gratis incluye 250 MB y 500.000 comandos al mes. La API agrupa los guardados para no gastar
+comandos en cada petición. Si no configuras las variables, sigue funcionando con `data/db.json`.
+
+Las fotos de perfil siguen en `public/avatars/`, igual que antes.
 
 ---
 
