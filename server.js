@@ -1,0 +1,748 @@
+'use strict';
+
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { Readable } = require('stream');
+
+const { OWNER, ADMIN, PLANS, COIN_PACKS } = require('./src/config');
+const store = require('./src/store');
+const quota = require('./src/quota');
+const { catalog } = require('./src/catalog');
+const auth = require('./src/auth');
+const youtube = require('./src/scrapers/youtube');
+const tiktok = require('./src/scrapers/tiktok');
+const pinterest = require('./src/scrapers/pinterest');
+const mediafire = require('./src/scrapers/mediafire');
+const spotify = require('./src/scrapers/spotify');
+const music = require('./src/music');
+
+store.load();
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const AVATAR_DIR = path.join(PUBLIC_DIR, 'avatars');
+fs.mkdirSync(AVATAR_DIR, { recursive: true });
+
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+app.use(express.json({ limit: '4mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-api-key, authorization, x-session-token');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
+
+/* ------------------------------- helpers ------------------------------- */
+
+function baseUrl(req) {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
+  return `${req.protocol}://${req.get('host')}`;
+}
+
+function ok(res, result, extra = {}) {
+  res.json({ status: true, creator: OWNER.name, ...extra, result });
+}
+
+function fail(res, code, error, extra = {}) {
+  res.status(code).json({ status: false, creator: OWNER.name, error, ...extra });
+}
+
+function asyncRoute(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+
+/** Endpoint publico con API key + cuota diaria por endpoint. */
+function publicEndpoint(endpointId, handler, { counts = true } = {}) {
+  return [
+    auth.apiAuth,
+    asyncRoute(async (req, res) => {
+      const result = await handler(req, res);
+      let info = null;
+      if (counts) {
+        info = quota.consume(req.user, endpointId);
+      }
+      if (res.headersSent) return;
+      res.json({
+        status: true,
+        creator: OWNER.name,
+        endpoint: endpointId,
+        quota: info,
+        result,
+      });
+    }),
+  ];
+}
+
+function whatsappLink(text) {
+  return `https://wa.me/${OWNER.whatsapp}?text=${encodeURIComponent(text)}`;
+}
+
+function sanitizeFileName(name, fallback = 'archivo') {
+  return (
+    String(name || fallback)
+      .replace(/[\\/:*?"<>|\r\n\t]+/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 90) || fallback
+  );
+}
+
+/* --------------------------------- auth -------------------------------- */
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+app.post(
+  '/api/auth/register',
+  asyncRoute(async (req, res) => {
+    const { username, email, password } = req.body || {};
+    if (!username || String(username).trim().length < 3) return fail(res, 400, 'El nombre de usuario debe tener al menos 3 caracteres.');
+    if (String(username).trim().length > 24) return fail(res, 400, 'El nombre de usuario no puede pasar de 24 caracteres.');
+    if (!EMAIL_RE.test(String(email || ''))) return fail(res, 400, 'Correo electronico invalido.');
+    if (!password || String(password).length < 6) return fail(res, 400, 'La contrasena debe tener al menos 6 caracteres.');
+
+    const mail = String(email).toLowerCase().trim();
+    if (store.findUser((u) => u.email === mail)) return fail(res, 409, 'Ese correo ya tiene una cuenta. Inicia sesion.');
+    if (store.findUser((u) => u.username.toLowerCase() === String(username).trim().toLowerCase()))
+      return fail(res, 409, 'Ese nombre de usuario ya esta en uso.');
+
+    const user = store.createUser({ username: String(username).trim(), email: mail, password: String(password) });
+    if (mail === ADMIN.email) {
+      user.role = 'admin';
+      user.plan = 'superpro';
+      user.coins = 999999;
+      store.save();
+    }
+
+    const token = store.createSession(user);
+    res.status(201).json({
+      status: true,
+      creator: OWNER.name,
+      message: 'Cuenta creada. Guarda tu API key, no la compartas.',
+      token,
+      user: store.publicUser(user),
+    });
+  })
+);
+
+app.post(
+  '/api/auth/login',
+  asyncRoute(async (req, res) => {
+    const { email, password } = req.body || {};
+    if (!email || !password) return fail(res, 400, 'Correo y contrasena son obligatorios.');
+
+    const mail = String(email).toLowerCase().trim();
+    const user = store.findUser((u) => u.email === mail);
+    if (!user || !store.verifyPassword(String(password), user)) return fail(res, 401, 'Correo o contrasena incorrectos.');
+    if (user.banned) return fail(res, 403, 'Esta cuenta fue suspendida por el owner.');
+
+    // La cuenta del owner siempre entra como admin con acceso ilimitado.
+    if (mail === ADMIN.email) {
+      user.role = 'admin';
+      user.plan = 'superpro';
+      store.save();
+    }
+
+    user.lastLoginAt = new Date().toISOString();
+    const token = store.createSession(user);
+    res.json({
+      status: true,
+      creator: OWNER.name,
+      message: user.role === 'admin' ? 'Bienvenido owner. Sesion admin iniciada.' : 'Sesion iniciada.',
+      token,
+      user: store.publicUser(user),
+    });
+  })
+);
+
+app.post('/api/auth/logout', auth.requireSession, (req, res) => {
+  store.destroySession(req.token);
+  res.json({ status: true, message: 'Sesion cerrada.' });
+});
+
+app.get('/api/me', auth.requireSession, (req, res) => {
+  res.json({
+    status: true,
+    creator: OWNER.name,
+    user: store.publicUser(req.user),
+    usage: quota.usageReport(req.user),
+  });
+});
+
+app.patch(
+  '/api/me',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const { username, bio } = req.body || {};
+    if (username !== undefined) {
+      const name = String(username).trim();
+      if (name.length < 3 || name.length > 24) return fail(res, 400, 'El nombre debe tener entre 3 y 24 caracteres.');
+      const exists = store.findUser((u) => u.id !== req.user.id && u.username.toLowerCase() === name.toLowerCase());
+      if (exists) return fail(res, 409, 'Ese nombre ya esta en uso.');
+      req.user.username = name;
+    }
+    if (bio !== undefined) req.user.bio = String(bio).slice(0, 160);
+    store.save();
+    ok(res, store.publicUser(req.user), { message: 'Perfil actualizado.' });
+  })
+);
+
+app.put(
+  '/api/me/avatar',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const { dataUrl } = req.body || {};
+    if (!dataUrl || typeof dataUrl !== 'string') return fail(res, 400, 'Falta la imagen.');
+    const match = dataUrl.match(/^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return fail(res, 400, 'Formato invalido. Usa PNG, JPG, WEBP o GIF.');
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length > 2 * 1024 * 1024) return fail(res, 413, 'La foto es muy grande (maximo 2 MB).');
+
+    const fileName = `${req.user.id}-${Date.now()}.${ext}`;
+    fs.writeFileSync(path.join(AVATAR_DIR, fileName), buffer);
+    // borra la foto anterior si era local
+    if (req.user.avatar && req.user.avatar.startsWith('/avatars/')) {
+      const old = path.join(AVATAR_DIR, path.basename(req.user.avatar.split('?')[0]));
+      if (fs.existsSync(old)) fs.unlinkSync(old);
+    }
+    req.user.avatar = `/avatars/${fileName}`;
+    store.save();
+    ok(res, store.publicUser(req.user), { message: 'Foto de perfil actualizada.' });
+  })
+);
+
+app.post(
+  '/api/me/apikey',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const user = req.user;
+    const plan = store.planOf(user);
+    const allowed = user.role === 'admin' || plan.apikeyChanges === Infinity || (user.apiKeyChanges || 0) < plan.apikeyChanges;
+
+    if (!allowed) {
+      return fail(
+        res,
+        403,
+        'Tu plan Free solo permite cambiar la API key 1 vez. Mejora a Premium, Pro o Super Pro para cambiarla las veces que quieras.',
+        { quota: quota.usageReport(user) }
+      );
+    }
+
+    let nextKey = null;
+    const custom = String(req.body?.newKey || '').trim();
+    if (custom) {
+      if (!/^[A-Za-z0-9_-]{12,64}$/.test(custom)) {
+        return fail(res, 400, 'La key personalizada debe tener entre 12 y 64 caracteres (letras, numeros, _ y -).');
+      }
+      nextKey = custom.startsWith('wilk_') ? custom : `wilk_${custom}`;
+      if (store.findUser((u) => u.id !== user.id && u.apiKey === nextKey)) {
+        return fail(res, 409, 'Esa API key ya esta en uso.');
+      }
+    } else {
+      nextKey = store.newApiKey();
+      while (store.findUser((u) => u.id !== user.id && u.apiKey === nextKey)) nextKey = store.newApiKey();
+    }
+
+    user.apiKey = nextKey;
+    user.apiKeyChanges = (user.apiKeyChanges || 0) + 1;
+    store.save();
+
+    ok(res, store.publicUser(user), {
+      message: 'API key actualizada. Las keys anteriores dejaron de funcionar.',
+      changes: user.apiKeyChanges,
+    });
+  })
+);
+
+app.get('/api/leaderboard', (req, res) => {
+  res.json({ status: true, creator: OWNER.name, result: store.leaderboard(5) });
+});
+
+/* --------------------------------- shop -------------------------------- */
+
+app.get('/api/shop', (req, res) => {
+  res.json({
+    status: true,
+    creator: OWNER.name,
+    result: {
+      plans: Object.values(PLANS).map((p) => ({
+        key: p.key,
+        name: p.name,
+        emoji: p.emoji,
+        daily: p.daily,
+        coins: p.coins,
+        days: p.days,
+        color: p.color,
+        perks: p.perks,
+      })),
+      coinPacks: COIN_PACKS,
+      whatsapp: OWNER.whatsapp,
+      channel: OWNER.channel,
+    },
+  });
+});
+
+app.post(
+  '/api/shop/coins',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const packId = String(req.body?.packId || '');
+    const pack = COIN_PACKS.find((p) => p.id === packId);
+    if (!pack) return fail(res, 400, 'Paquete de coins invalido.');
+
+    const text =
+      `Hola, soy ${req.user.username} (${req.user.email}) de API Wilker. ` +
+      `Quiero comprar ${pack.coins} coins (${pack.tag}) por $${pack.price} USD. ` +
+      `Mi ID de usuario es ${req.user.id}.`;
+
+    res.json({
+      status: true,
+      creator: OWNER.name,
+      message: 'Abre WhatsApp para completar la compra de coins.',
+      result: {
+        pack,
+        whatsapp_url: whatsappLink(text),
+        text,
+      },
+    });
+  })
+);
+
+app.post(
+  '/api/shop/plan',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const key = String(req.body?.plan || '').toLowerCase();
+    const plan = PLANS[key];
+    if (!plan || key === 'free') return fail(res, 400, 'Plan invalido. Usa premium, pro o superpro.');
+
+    if (req.user.role === 'admin') return fail(res, 400, 'La cuenta owner ya tiene acceso ilimitado.');
+    if ((req.user.coins || 0) < plan.coins) {
+      return fail(res, 402, `Te faltan ${plan.coins - (req.user.coins || 0)} coins para el plan ${plan.name}. Compra coins en la tienda.`, {
+        coins: req.user.coins,
+        needed: plan.coins,
+      });
+    }
+
+    req.user.coins -= plan.coins;
+    req.user.plan = key;
+    const base = req.user.planExpiresAt && new Date(req.user.planExpiresAt) > new Date() ? new Date(req.user.planExpiresAt) : new Date();
+    base.setDate(base.getDate() + plan.days);
+    req.user.planExpiresAt = base.toISOString();
+    store.save();
+
+    ok(res, store.publicUser(req.user), { message: `Plan ${plan.name} activado por ${plan.days} dias.` });
+  })
+);
+
+/* --------------------------------- admin ------------------------------- */
+
+app.get(
+  '/api/admin/stats',
+  auth.requireAdmin,
+  asyncRoute(async (req, res) => {
+    const db = store.getDb();
+    const users = db.users;
+    const byPlan = users.reduce((acc, u) => {
+      const key = u.role === 'admin' ? 'admin' : u.plan || 'free';
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {});
+    res.json({
+      status: true,
+      result: {
+        totalUsers: users.length,
+        banned: users.filter((u) => u.banned).length,
+        byPlan,
+        totalRequests: users.reduce((sum, u) => sum + (u.totalRequests || 0), 0),
+        coinsInCirculation: users.reduce((sum, u) => sum + (u.coins || 0), 0),
+      },
+    });
+  })
+);
+
+app.get(
+  '/api/admin/users',
+  auth.requireAdmin,
+  asyncRoute(async (req, res) => {
+    const search = String(req.query.q || '').toLowerCase().trim();
+    const users = store
+      .getDb()
+      .users.filter((u) => !search || u.username.toLowerCase().includes(search) || u.email.includes(search))
+      .sort((a, b) => (b.totalRequests || 0) - (a.totalRequests || 0))
+      .map((u) => ({
+        ...store.publicUser(u),
+        usage: quota.usageReport(u),
+      }));
+    res.json({ status: true, result: users });
+  })
+);
+
+app.patch(
+  '/api/admin/users/:id',
+  auth.requireAdmin,
+  asyncRoute(async (req, res) => {
+    const user = store.findUserById(req.params.id);
+    if (!user) return fail(res, 404, 'Usuario no encontrado.');
+
+    const { username, email, password, plan, coins, role, banned, planExpiresAt, addCoins } = req.body || {};
+
+    if (username !== undefined) {
+      const name = String(username).trim();
+      if (name.length < 3 || name.length > 24) return fail(res, 400, 'Nombre invalido (3-24 caracteres).');
+      user.username = name;
+    }
+    if (email !== undefined) {
+      const mail = String(email).toLowerCase().trim();
+      if (!EMAIL_RE.test(mail)) return fail(res, 400, 'Correo invalido.');
+      if (store.findUser((u) => u.id !== user.id && u.email === mail)) return fail(res, 409, 'Ese correo ya esta en uso.');
+      user.email = mail;
+    }
+    if (password !== undefined && String(password).length >= 6) {
+      const { salt, hash } = store.hashPassword(String(password));
+      user.salt = salt;
+      user.hash = hash;
+    }
+    if (plan !== undefined) {
+      const key = String(plan).toLowerCase();
+      if (!PLANS[key]) return fail(res, 400, 'Plan invalido.');
+      user.plan = key;
+      user.planExpiresAt = key === 'free' ? null : planExpiresAt || new Date(Date.now() + PLANS[key].days * 86400000).toISOString();
+    }
+    if (planExpiresAt !== undefined) user.planExpiresAt = planExpiresAt || null;
+    if (coins !== undefined && Number.isFinite(Number(coins))) user.coins = Math.max(0, Math.floor(Number(coins)));
+    if (addCoins !== undefined && Number.isFinite(Number(addCoins))) {
+      user.coins = Math.max(0, (user.coins || 0) + Math.floor(Number(addCoins)));
+    }
+    if (role !== undefined) {
+      user.role = String(role) === 'admin' ? 'admin' : 'user';
+      if (user.role === 'admin') {
+        user.plan = 'superpro';
+        user.coins = Math.max(user.coins || 0, 999999);
+      }
+    }
+    if (banned !== undefined) user.banned = Boolean(banned);
+
+    store.save();
+    ok(res, { ...store.publicUser(user), usage: quota.usageReport(user) }, { message: 'Usuario actualizado.' });
+  })
+);
+
+app.post(
+  '/api/admin/users/:id/coins',
+  auth.requireAdmin,
+  asyncRoute(async (req, res) => {
+    const user = store.findUserById(req.params.id);
+    if (!user) return fail(res, 404, 'Usuario no encontrado.');
+    const amount = Math.floor(Number(req.body?.amount));
+    if (!Number.isFinite(amount) || amount === 0) return fail(res, 400, 'Indica una cantidad valida (puede ser negativa para restar).');
+    user.coins = Math.max(0, (user.coins || 0) + amount);
+    store.save();
+    ok(res, store.publicUser(user), { message: `${amount > 0 ? '+' : ''}${amount} coins aplicados.` });
+  })
+);
+
+app.delete(
+  '/api/admin/users/:id',
+  auth.requireAdmin,
+  asyncRoute(async (req, res) => {
+    const user = store.findUserById(req.params.id);
+    if (!user) return fail(res, 404, 'Usuario no encontrado.');
+    if (user.email === ADMIN.email) return fail(res, 400, 'No se puede eliminar la cuenta del owner.');
+    if (req.user.id === user.id) return fail(res, 400, 'No puedes eliminar tu propia cuenta.');
+    store.deleteUser(user.id);
+    ok(res, { deleted: user.id }, { message: 'Cuenta eliminada.' });
+  })
+);
+
+/* ------------------------------ catalog/docs --------------------------- */
+
+app.get('/api/catalog', (req, res) => {
+  res.json({ status: true, ...catalog(), baseUrl: baseUrl(req) });
+});
+
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: true,
+    creator: OWNER.name,
+    result: {
+      message: 'API Wilker online',
+      uptime: Math.round(process.uptime()),
+      node: process.version,
+      users: store.getDb().users.length,
+      ffmpeg: Boolean(youtube.ffmpegPath),
+      time: new Date().toISOString(),
+    },
+  });
+});
+
+app.get('/api/playground', (req, res) => {
+  res.json({ status: true, message: 'Usa los endpoints del catalogo con tu API key.' });
+});
+
+/* ------------------------------ descargas ------------------------------ */
+
+app.get(
+  '/api/download/ytmp3',
+  ...publicEndpoint('ytmp3', async (req) => {
+    const url = req.query.url || req.query.q || req.query.id;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
+    const info = await youtube.ytmp3(url);
+    const base = baseUrl(req);
+    const fileUrl = `${base}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    return {
+      title: info.title,
+      videoId: info.videoId,
+      thumbnail: info.thumbnail,
+      duration: info.duration,
+      uploader: info.uploader,
+      format: 'mp3',
+      bitrate: info.bitrate,
+      source: info.source,
+      download_url: fileUrl,
+      fileName: info.fileName,
+    };
+  })
+);
+
+app.get(
+  '/api/download/ytmp3/file',
+  auth.apiAuth,
+  asyncRoute(async (req, res) => {
+    const id = String(req.query.id || req.query.url || '');
+    if (!id) return fail(res, 400, 'Falta el id del video.');
+
+    const ffmpeg = youtube.ffmpegPath;
+    if (!ffmpeg) return fail(res, 503, 'ffmpeg no esta disponible en el servidor (npm install ffmpeg-static).');
+
+    const info = await youtube.ytmp3(id);
+    const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+
+    const proc = spawn(
+      ffmpeg,
+      ['-hide_banner', '-loglevel', 'error', '-user_agent', 'Mozilla/5.0', '-i', info.audioSource, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
+      { stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+
+    let started = false;
+    proc.stdout.on('data', (chunk) => {
+      if (!started) started = true;
+      res.write(chunk);
+    });
+    let stderr = '';
+    proc.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    proc.on('error', (err) => {
+      if (!res.headersSent) fail(res, 502, 'No se pudo convertir el audio: ' + err.message);
+      else res.end();
+    });
+    proc.on('close', (code) => {
+      if (!started && code !== 0) {
+        const msg = stderr.split('\n').filter(Boolean).slice(-2).join(' ') || `ffmpeg salio con codigo ${code}`;
+        if (!res.headersSent) return fail(res, 502, 'Fallo la conversion: ' + msg.slice(0, 200));
+      }
+      res.end();
+    });
+    req.on('close', () => proc.kill('SIGKILL'));
+  })
+);
+
+app.get(
+  '/api/download/ytmp4',
+  ...publicEndpoint('ytmp4', async (req) => {
+    const url = req.query.url || req.query.q || req.query.id;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
+    const info = await youtube.ytmp4(url);
+    const base = baseUrl(req);
+    return {
+      title: info.title,
+      videoId: info.videoId,
+      thumbnail: info.thumbnail,
+      duration: info.duration,
+      uploader: info.uploader,
+      format: 'mp4',
+      quality: info.quality,
+      source: info.source,
+      download_url: `${base}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
+      direct_url: info.video_url,
+      fileName: `${youtube.sanitize(info.title)}.mp4`,
+    };
+  })
+);
+
+app.get(
+  '/api/download/ytmp4/file',
+  auth.apiAuth,
+  asyncRoute(async (req, res) => {
+    const id = String(req.query.id || req.query.url || '');
+    if (!id) return fail(res, 400, 'Falta el id del video.');
+    const info = await youtube.ytmp4(id);
+    res.redirect(302, info.video_url);
+  })
+);
+
+app.get(
+  '/api/download/tiktok',
+  ...publicEndpoint('tiktok', async (req) => {
+    const url = req.query.url || req.query.q;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de TikTok).'), { status: 400 });
+    return tiktok.download(url);
+  })
+);
+
+app.get(
+  '/api/search/tiktok',
+  ...publicEndpoint('tiktoksearch', async (req) => {
+    const q = req.query.q || req.query.query || req.query.keywords;
+    if (!q) throw Object.assign(new Error('Falta el parametro q.'), { status: 400 });
+    const videos = await tiktok.search(q, req.query.count);
+    return { query: q, count: videos.length, videos };
+  })
+);
+
+app.get(
+  '/api/download/pinterest',
+  ...publicEndpoint('pinterest', async (req) => {
+    const url = req.query.url || req.query.q;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace del pin).'), { status: 400 });
+    return pinterest.download(url);
+  })
+);
+
+app.get(
+  '/api/search/pinterest',
+  ...publicEndpoint('pinterestsearch', async (req) => {
+    const q = req.query.q || req.query.query;
+    if (!q) throw Object.assign(new Error('Falta el parametro q.'), { status: 400 });
+    const pins = await pinterest.search(q, req.query.count);
+    return { query: q, count: pins.length, pins };
+  })
+);
+
+app.get(
+  '/api/download/mediafire',
+  ...publicEndpoint('mediafire', async (req) => {
+    const url = req.query.url || req.query.q;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de MediaFire).'), { status: 400 });
+    return mediafire.download(url);
+  })
+);
+
+app.get(
+  '/api/download/spotify',
+  ...publicEndpoint('spotify', async (req) => {
+    const url = req.query.url || req.query.q || req.query.id;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de Spotify).'), { status: 400 });
+    return spotify.download(url);
+  })
+);
+
+app.get(
+  '/api/search/spotify',
+  ...publicEndpoint('spotifysearch', async (req) => {
+    const q = req.query.q || req.query.query;
+    if (!q) throw Object.assign(new Error('Falta el parametro q.'), { status: 400 });
+    const tracks = await spotify.search(q, req.query.count);
+    return { query: q, count: tracks.length, tracks };
+  })
+);
+
+/* --------------------------------- musica ------------------------------ */
+
+app.get(
+  '/api/music/trending',
+  asyncRoute(async (req, res) => {
+    const data = await music.trending(req.query.genre || 'Reggaeton', Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 60));
+    ok(res, { genre: data.genre, tracks: data.tracks });
+  })
+);
+
+app.get(
+  '/api/music/search',
+  asyncRoute(async (req, res) => {
+    const q = req.query.q || req.query.query;
+    if (!q) return fail(res, 400, 'Falta el parametro q.');
+    const tracks = await music.search(q, Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50));
+    ok(res, { query: q, count: tracks.length, tracks });
+  })
+);
+
+app.get(
+  '/api/music/playlist',
+  asyncRoute(async (req, res) => {
+    const tracks = await music.playlist();
+    ok(res, { count: tracks.length, tracks });
+  })
+);
+
+app.get(
+  '/api/music/stream/:id',
+  asyncRoute(async (req, res) => {
+    const upstream = await fetch(music.streamUrl(req.params.id), {
+      headers: req.headers.range ? { range: req.headers.range, 'user-agent': 'Mozilla/5.0' } : { 'user-agent': 'Mozilla/5.0' },
+      redirect: 'follow',
+    });
+
+    if (!upstream.ok && upstream.status !== 206) return fail(res, 502, 'No se pudo abrir el audio.');
+
+    res.status(upstream.status === 206 ? 206 : 200);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mpeg');
+    res.setHeader('Accept-Ranges', 'bytes');
+    const len = upstream.headers.get('content-length');
+    if (len) res.setHeader('Content-Length', len);
+    const range = upstream.headers.get('content-range');
+    if (range) res.setHeader('Content-Range', range);
+
+    if (req.query.download) {
+      const name = sanitizeFileName(req.query.name, 'cancion') + '.mp3';
+      res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    }
+
+    Readable.fromWeb(upstream.body).pipe(res);
+  })
+);
+
+/* ------------------------------ SPA / errores -------------------------- */
+
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+});
+
+app.use((req, res) => {
+  fail(res, 404, 'Ruta no encontrada. Revisa /api/catalog para ver todos los endpoints.');
+});
+
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  const external = /^\/api\/(download|search)/.test(req.path);
+  const status = err.status || (external ? 502 : 500);
+  if (status >= 500) console.error('[error]', req.method, req.originalUrl, '-', err.message);
+  res.status(status).json({
+    status: false,
+    creator: OWNER.name,
+    error: err.message || 'Error interno del servidor.',
+    ...(err.quota ? { quota: err.quota } : {}),
+  });
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n  API WILKER v1.0.0  ->  http://localhost:${PORT}`);
+  console.log(`  Owner: ${OWNER.name} | Admin: ${ADMIN.email}`);
+  console.log(`  ffmpeg: ${youtube.ffmpegPath ? 'ok' : 'no disponible'}\n`);
+});
+
+module.exports = app;

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API WILKER — Descargas, búsquedas y música</title>
+  <meta name="description" content="API Wilker: API de descargas de YouTube, TikTok, Pinterest, MediaFire y Spotify con cuentas, planes, coins, ranking y panel de administración." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="orb orb-a"></div>
+    <div class="orb orb-b"></div>
+    <div class="orb orb-c"></div>
+    <div class="scanline"></div>
+  </div>
+
+  <!-- ============================ AUTH ============================ -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-art" aria-hidden="true">
+      <div class="word-track"><span>API WILKER • API WILKER • API WILKER • API WILKER • API WILKER • API WILKER • </span></div>
+      <div class="word-track slow"><span>DESCARGAS • BÚSQUEDAS • REGGAETON • API WILKER • DESCARGAS • BÚSQUEDAS • REGGAETON • API WILKER • </span></div>
+      <div class="giant-w">W</div>
+      <div class="word-track fast"><span>WILKER • WILKER • WILKER • WILKER • WILKER • WILKER • WILKER • WILKER • </span></div>
+    </div>
+
+    <div class="auth-card">
+      <div class="brand-row">
+        <div class="brand-mark">W</div>
+        <div>
+          <h1 class="brand-name">API <span>WILKER</span></h1>
+          <p class="brand-sub">by DvWilkerOFC · v1.0</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-auth-tab="login">Iniciar sesión</button>
+        <button class="auth-tab" data-auth-tab="register">Crear cuenta</button>
+      </div>
+
+      <form id="login-form" class="auth-form">
+        <label class="field">
+          <span>Correo</span>
+          <input type="email" name="email" placeholder="tucorreo@gmail.com" autocomplete="email" required />
+        </label>
+        <label class="field">
+          <span>Contraseña</span>
+          <input type="password" name="password" placeholder="••••••••" autocomplete="current-password" required />
+        </label>
+        <button class="btn btn-primary btn-block" type="submit">Entrar <span class="arrow">→</span></button>
+        <p class="hint">Al entrar recibes tu API key automáticamente.</p>
+      </form>
+
+      <form id="register-form" class="auth-form hidden">
+        <label class="field">
+          <span>Nombre de usuario</span>
+          <input type="text" name="username" placeholder="WilkerDev" minlength="3" maxlength="24" required />
+        </label>
+        <label class="field">
+          <span>Correo</span>
+          <input type="email" name="email" placeholder="tucorreo@gmail.com" autocomplete="email" required />
+        </label>
+        <label class="field">
+          <span>Contraseña</span>
+          <input type="password" name="password" placeholder="mínimo 6 caracteres" minlength="6" required />
+        </label>
+        <button class="btn btn-primary btn-block" type="submit">Crear cuenta gratis <span class="arrow">→</span></button>
+        <p class="hint">100 solicitudes por endpoint al día, sin tarjeta.</p>
+      </form>
+
+      <div class="auth-foot">
+        <a class="channel-link" href="https://whatsapp.com/channel/0029Vb7ntULLY6d8uOvyDy0C" target="_blank" rel="noopener">
+          <span class="wa-dot"></span> Sigue el canal de WhatsApp de la API
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= APP ============================= -->
+  <section id="app-screen" class="app-screen hidden">
+    <header class="topbar">
+      <div class="brand-row small">
+        <div class="brand-mark">W</div>
+        <div>
+          <h1 class="brand-name">API <span>WILKER</span></h1>
+          <p class="brand-sub">by DvWilkerOFC</p>
+        </div>
+      </div>
+
+      <nav class="main-nav">
+        <button class="nav-btn active" data-view="dashboard">Panel</button>
+        <button class="nav-btn" data-view="endpoints">Endpoints</button>
+        <button class="nav-btn" data-view="shop">Tienda</button>
+        <button class="nav-btn" data-view="ranking">Ranking</button>
+        <button class="nav-btn" data-view="profile">Perfil</button>
+        <button class="nav-btn admin-only hidden" data-view="admin">Admin</button>
+      </nav>
+
+      <div class="top-actions">
+        <div class="user-chip">
+          <img id="chip-avatar" alt="" />
+          <div>
+            <strong id="chip-name">—</strong>
+            <small id="chip-plan">—</small>
+          </div>
+        </div>
+        <button class="btn btn-ghost" id="logout-btn" title="Cerrar sesión">Salir</button>
+      </div>
+    </header>
+
+    <main id="view" class="view"></main>
+
+    <footer class="foot">
+      <span>API WILKER · © <span id="year"></span> DvWilkerOFC</span>
+      <a href="https://wa.me/584125877491" target="_blank" rel="noopener">WhatsApp +58 412-587-7491</a>
+      <a href="https://whatsapp.com/channel/0029Vb7ntULLY6d8uOvyDy0C" target="_blank" rel="noopener">Canal oficial</a>
+    </footer>
+  </section>
+
+  <!-- ======================= MUSIC PLAYER ========================= -->
+  <div id="player" class="player collapsed">
+    <audio id="audio"></audio>
+    <div class="player-head">
+      <div class="eq"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="player-info">
+        <strong id="track-title">Cargando reggaeton…</strong>
+        <small id="track-artist">API Wilker Radio</small>
+      </div>
+      <button class="icon-btn" id="player-toggle" title="Reproducir">▶</button>
+      <button class="icon-btn" id="player-next" title="Siguiente">⏭</button>
+      <button class="icon-btn" id="player-expand" title="Lista">☰</button>
+    </div>
+    <div class="player-progress"><div id="progress-bar"></div></div>
+    <div class="player-list" id="player-list"></div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
