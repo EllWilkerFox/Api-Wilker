@@ -231,7 +231,7 @@ async function init() {
     } catch (err) {
       // No sobrescribir un estado remoto que no pudimos leer.
       cloudEnabled = false;
-      console.error('[store] no se pudo leer Upstash, se usa solo el archivo local:', err.message);
+      console.error('[store] Upstash no disponible, se usa solo el archivo local:', err.message);
     }
   }
 

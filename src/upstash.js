@@ -60,7 +60,11 @@ async function command(args) {
     throw new Error(`Upstash respondio ${res.status}: ${text.slice(0, 160)}`);
   }
   if (!res.ok || data.error) {
-    throw new Error(`Upstash respondio ${res.status}: ${data.error || text.slice(0, 160)}`);
+    const message = data.error || text.slice(0, 160);
+    if (/NOPERM|read.?only|permission/i.test(message)) {
+      throw new Error('El token de Upstash es de solo lectura; usa el token normal con permisos de escritura.');
+    }
+    throw new Error(`Upstash respondio ${res.status}: ${message}`);
   }
   return data.result;
 }

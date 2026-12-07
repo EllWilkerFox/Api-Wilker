@@ -42,13 +42,14 @@ JSON en una sola clave, sin tablas ni SQL.
 
 1. Crea una cuenta gratis en [console.upstash.com](https://console.upstash.com/) (no pide tarjeta).
 2. Crea una base **Redis** y elige la región más cercana.
-3. Abre la base y entra en **REST API**.
-4. Copia `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
+3. Abre la base y entra en **REST API**. Desmarca **Token de solo lectura**: la API necesita escribir.
+4. Copia `UPSTASH_REDIS_REST_URL` y el token normal `UPSTASH_REDIS_REST_TOKEN` (no el de solo lectura).
 5. En Render, abre tu servicio → **Environment** y crea esas dos variables con sus valores.
 6. Guarda y redeploy. En `/api/health` debe aparecer `"database": "upstash"`.
 
 El plan gratis incluye 250 MB y 500.000 comandos al mes. La API agrupa los guardados para no gastar
-comandos en cada petición. Si no configuras las variables, sigue funcionando con `data/db.json`.
+comandos en cada petición. Si el token es de solo lectura, no podrá guardar. Si no configuras las
+variables, sigue funcionando con `data/db.json`.
 
 Las fotos de perfil siguen en `public/avatars/`, igual que antes.
 
