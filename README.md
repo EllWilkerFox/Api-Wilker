@@ -28,8 +28,45 @@ Variables opcionales:
 | `PUBLIC_URL`        | URL pública para los enlaces de descarga                   |
 | `TIKTOK_PROXY_URL`  | Proxy residencial opcional para TikTok (`http://user:pass@host:port`) |
 | `TIKTOK_COOKIE`     | Cookies de TikTok opcionales para buscar desde IPs bloqueadas |
+| `FACEBOOK_COOKIE`   | Cookies de Facebook opcionales para videos con restricción |
+| `FIREBASE_SERVICE_ACCOUNT` | JSON de la cuenta de servicio de Firebase, o su base64 |
+| `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | Alternativa separada a la variable anterior |
+| `FIREBASE_COLLECTION` | Colección de Firestore (default `api_wilker`) |
+| `FIREBASE_DOC` | Documento de Firestore (default `state`) |
 
 Los datos se guardan en `data/db.json` (usuarios, sesiones, cuotas) y las fotos en `public/avatars/`.
+Si Firestore está configurado, el archivo local queda como caché y el estado también se sincroniza en la nube.
+
+### Base de datos en Firebase Firestore (para Render free)
+
+Render free borra el disco al reiniciar. Firestore conserva usuarios, sesiones, API keys, coins, planes y
+contraseñas cifradas. La sincronización se hace con la **cuenta de servicio**, no con la API key web.
+
+1. Entra a [console.firebase.google.com](https://console.firebase.google.com/) y crea un proyecto.
+2. En **Build → Firestore Database**, pulsa **Create database**, elige modo producción y una región.
+3. En **Project settings (⚙) → Service accounts**, pulsa **Generate new private key**. Se descarga un JSON.
+4. En Render, abre tu servicio → **Environment** y agrega `FIREBASE_SERVICE_ACCOUNT` con el JSON completo.
+   Si el panel no acepta saltos de línea, conviértelo a base64 y pega ese texto:
+
+   ```bash
+   # Linux/macOS
+   base64 -w0 service-account.json
+   # Windows PowerShell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("service-account.json"))
+   ```
+
+   También puedes usar las variables separadas `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` y
+   `FIREBASE_PRIVATE_KEY` (en `FIREBASE_PRIVATE_KEY` reemplaza los saltos de línea por `\n`).
+5. Guarda los cambios y redeploy. En `/api/health` debe aparecer `"firebase": true` y en Firestore verás
+   el documento `api_wilker/state`.
+
+El plan **Spark (gratis)** de Firebase incluye Firestore. No uses la “API key” que aparece en la
+configuración web: esa es pública y no sirve para que el servidor escriba. La cuenta de servicio es la
+que da permisos de administrador.
+
+**Fotos de perfil:** siguen guardándose en `public/avatars/`, que es disco local. La base de datos y las
+cuentas ya no se pierden con Render, pero si quieres conservar también las fotos hay que moverlas a
+Firebase Storage.
 
 ---
 
@@ -119,6 +156,7 @@ Respuesta estándar:
 | YouTube | `GET /api/download/ytmp4?url=` | Video **MP4** con audio |
 | TikTok | `GET /api/download/tiktok?url=` | Scraper directo de tiktok.com: sin marca de agua, HD, audio y fotos de carrusel |
 | TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda directa en TikTok (firmada; requiere IP residencial/proxy o cookie si TikTok bloquea) |
+| Facebook | `GET /api/download/facebook?url=` | Video público de Facebook o Reel en MP4, con enlace HD y SD |
 | Brat | `GET /api/brat?text=` | Imagen PNG 1000×1000, fondo blanco y texto negro |
 | Brat | `GET /api/bratvideo?text=` | Video MP4 de 3 segundos con el mismo estilo brat |
 | Pinterest | `GET /api/download/pinterest?url=` | Imagen original o video MP4 |
@@ -188,6 +226,9 @@ para bots/revendedores.
   público del video. La búsqueda usa el endpoint web firmado (X-Dynosaur/X-Gnarly/X-Bogus). Si TikTok
   devuelve una respuesta vacía desde una IP de datacenter, define `TIKTOK_PROXY_URL` con un proxy
   residencial o `TIKTOK_COOKIE` con las cookies de una sesión de TikTok.
+- **Facebook**: usa el reproductor `video/embed` público de Facebook, que expone `hd_src` y `sd_src`
+  (MP4 de fbcdn) sin API de terceros. Funciona con videos y Reels públicos; para contenido con inicio de
+  sesión puedes definir `FACEBOOK_COOKIE`.
 - **Pinterest**: usa la API interna de Pinterest con cookie + CSRF (búsqueda y pins). Si Pinterest cambia
   el esquema, hay respaldo por HTML y oEmbed.
 - **Spotify**: no se distribuye audio protegido por DRM; se entrega la versión del catálogo libre

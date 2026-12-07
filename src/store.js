@@ -4,13 +4,20 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { ADMIN, PLANS } = require('./config');
+const firestore = require('./firestore');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
 const PASSWORD_COOLDOWN = 24 * 60 * 60 * 1000; // el usuario puede cambiarla 1 vez al dia
+const CLOUD_DEBOUNCE = 500;
 
 let secretKeyCache = null;
+let cloudEnabled = false;
+let syncTimer = null;
+let syncInFlight = null;
+let syncPending = false;
+let lastCloudErrorAt = 0;
 
 let db = { users: [], sessions: [], meta: { createdAt: new Date().toISOString(), seq: 0 } };
 
@@ -37,14 +44,29 @@ function verifyPassword(password, user) {
 
 function secretKey() {
   if (secretKeyCache) return secretKeyCache;
-  ensureDir();
-  if (fs.existsSync(SECRET_FILE)) {
-    secretKeyCache = Buffer.from(fs.readFileSync(SECRET_FILE, 'utf8').trim(), 'hex');
-  } else {
-    secretKeyCache = crypto.randomBytes(32);
-    fs.writeFileSync(SECRET_FILE, secretKeyCache.toString('hex'), { mode: 0o600 });
+
+  const fromEnv = process.env.PASSWORD_SECRET_KEY;
+  if (fromEnv) {
+    secretKeyCache = /^[a-f0-9]{64}$/i.test(fromEnv)
+      ? Buffer.from(fromEnv, 'hex')
+      : Buffer.from(String(fromEnv), 'base64');
+  } else if (db.meta && typeof db.meta.passwordKey === 'string') {
+    secretKeyCache = Buffer.from(db.meta.passwordKey, 'hex');
   }
-  if (secretKeyCache.length !== 32) throw new Error('data/secret.key invalida: borrala para regenerarla.');
+
+  if (!secretKeyCache) {
+    ensureDir();
+    if (fs.existsSync(SECRET_FILE)) {
+      secretKeyCache = Buffer.from(fs.readFileSync(SECRET_FILE, 'utf8').trim(), 'hex');
+    } else {
+      secretKeyCache = crypto.randomBytes(32);
+      fs.writeFileSync(SECRET_FILE, secretKeyCache.toString('hex'), { mode: 0o600 });
+    }
+  }
+
+  if (secretKeyCache.length !== 32) throw new Error('PASSWORD_SECRET_KEY invalida: deben ser 32 bytes (64 hex).');
+  // La clave viaja con el estado para poder descifrar las claves despues de un reinicio.
+  if (db.meta) db.meta.passwordKey = secretKeyCache.toString('hex');
   return secretKeyCache;
 }
 
@@ -111,29 +133,131 @@ function baseUser(data) {
   };
 }
 
-function load() {
+function normalizeDb() {
+  if (!Array.isArray(db.users)) db.users = [];
+  if (!Array.isArray(db.sessions)) db.sessions = [];
+  if (!db.meta) db.meta = {};
+}
+
+function loadLocal() {
   ensureDir();
   if (fs.existsSync(DB_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
       if (parsed && Array.isArray(parsed.users)) db = parsed;
     } catch (err) {
-      console.error('[store] db corrupta, se reinicia:', err.message);
+      console.error('[store] db local corrupta, se ignora:', err.message);
       db = { users: [], sessions: [], meta: {} };
     }
   }
-  if (!Array.isArray(db.users)) db.users = [];
-  if (!Array.isArray(db.sessions)) db.sessions = [];
-  if (!db.meta) db.meta = {};
+  normalizeDb();
+}
+
+function saveLocal() {
+  ensureDir();
+  db.meta.updatedAt = new Date().toISOString();
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  fs.renameSync(tmp, DB_FILE);
+}
+
+function scheduleCloudSave() {
+  if (!cloudEnabled) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    flushCloud();
+  }, CLOUD_DEBOUNCE);
+  if (typeof syncTimer.unref === 'function') syncTimer.unref();
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Firestore tardo mas de ${ms} ms`)), ms);
+      if (typeof timer.unref === 'function') timer.unref();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function flushCloud() {
+  if (!cloudEnabled) return true;
+  if (syncInFlight) {
+    syncPending = true;
+    return syncInFlight;
+  }
+
+  syncInFlight = (async () => {
+    try {
+      await firestore.saveState(db);
+      return true;
+    } catch (err) {
+      if (Date.now() - lastCloudErrorAt > 15000) {
+        lastCloudErrorAt = Date.now();
+        console.error('[firebase] no se pudo guardar:', err.message);
+      }
+      return false;
+    } finally {
+      syncInFlight = null;
+      if (syncPending) {
+        syncPending = false;
+        await flushCloud();
+      }
+    }
+  })();
+
+  return syncInFlight;
+}
+
+/** Carga el estado local y, si esta configurado, el de Firestore. */
+async function init() {
+  loadLocal();
+  cloudEnabled = Boolean(firestore.init());
+
+  if (cloudEnabled) {
+    try {
+      const remote = await withTimeout(firestore.loadState(), 15000);
+      if (remote) {
+        db = remote;
+        normalizeDb();
+        saveLocal();
+        console.log('[store] estado cargado desde Firestore');
+      } else {
+        console.log('[store] Firestore vacio: subiendo el estado local inicial');
+        await firestore.saveState(db);
+      }
+    } catch (err) {
+      // No sobrescribir un estado remoto que no pudimos leer.
+      cloudEnabled = false;
+      console.error('[store] no se pudo leer Firestore, se usa solo el archivo local:', err.message);
+    }
+  }
+
+  normalizeDb();
+  ensureAdmin();
+  return db;
+}
+
+/** Compatibilidad para scripts locales. El servidor usa init() para esperar a Firestore. */
+function load() {
+  loadLocal();
   ensureAdmin();
   return db;
 }
 
 function save() {
-  ensureDir();
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, DB_FILE);
+  saveLocal();
+  scheduleCloudSave();
+}
+
+async function flush() {
+  if (syncTimer) {
+    clearTimeout(syncTimer);
+    syncTimer = null;
+  }
+  return flushCloud();
 }
 
 function ensureAdmin() {
@@ -175,6 +299,10 @@ function ensureAdmin() {
 
 function getDb() {
   return db;
+}
+
+function usingCloud() {
+  return cloudEnabled;
 }
 
 function findUser(predicate) {
@@ -297,6 +425,9 @@ function leaderboard(limit = 5) {
 }
 
 module.exports = {
+  init,
+  flush,
+  usingCloud,
   load,
   save,
   getDb,

@@ -21,6 +21,13 @@ const CATEGORIES = [
     description: 'Descarga de videos sin marca de agua y busqueda de videos.',
   },
   {
+    id: 'facebook',
+    name: 'Facebook',
+    emoji: '\u{1F4D8}',
+    color: '#1877f2',
+    description: 'Descarga videos publicos de Facebook en SD o HD.',
+  },
+  {
     id: 'pinterest',
     name: 'Pinterest',
     emoji: '\u{1F4CC}',
@@ -101,6 +108,17 @@ const ENDPOINTS = [
       { name: 'q', required: true, example: 'reggaeton', description: 'Texto a buscar' },
       { name: 'count', required: false, example: '12', description: 'Cantidad de resultados (1-30)' },
     ],
+    quota: true,
+  },
+  /* ------------------------------- Facebook ------------------------------ */
+  {
+    id: 'facebook',
+    category: 'facebook',
+    method: 'GET',
+    path: '/api/download/facebook',
+    name: 'Facebook Download',
+    description: 'Video publico en MP4, con enlace HD y SD.',
+    params: [{ name: 'url', required: true, example: 'https://www.facebook.com/watch/?v=10153231379946729', description: 'URL del video o reel' }],
     quota: true,
   },
   /* ------------------------------- Pinterest ---------------------------- */
