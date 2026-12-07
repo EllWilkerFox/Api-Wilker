@@ -34,8 +34,8 @@ Los datos se guardan en `data/db.json` (usuarios, sesiones, cuotas) y las fotos 
 ## 2. Cuenta del owner (admin)
 
 ```
-Correo:      dvwilker40@gmail.com
-Contraseña:  dvwilker2011
+Correo:      dv000000000
+Contraseña:  dv000000000
 ```
 
 Al crear el servidor esa cuenta se crea sola y **siempre entra como admin**:
