@@ -43,7 +43,7 @@ Al crear el servidor esa cuenta se crea sola y **siempre entra como admin**:
 - Solicitudes **ilimitadas** en todos los endpoints.
 - Ve la lista completa de usuarios registrados.
 - Puede cambiar plan (premium / pro / superpro), añadir o fijar coins, cambiar nombre, correo y contraseña,
-  suspender y **eliminar cuentas**.
+  **ver la contraseña actual de cada usuario**, suspender y **eliminar cuentas**.
 
 Las cuentas Free tienen **100 solicitudes por endpoint por día**; el contador se reinicia a las
 **00:00 UTC** (24 h).
@@ -70,6 +70,7 @@ El panel (perfil, tienda, admin) usa el token de sesión (`Authorization: Bearer
 | POST   | `/api/auth/logout`    | Cierra la sesión                          |
 | GET    | `/api/me`             | Perfil + cuota                           |
 | PATCH  | `/api/me`             | Cambiar nombre / bio                     |
+| POST   | `/api/me/password`    | `{currentPassword,newPassword}` — 1 cambio cada 24 h |
 | PUT    | `/api/me/avatar`      | `{dataUrl}` foto desde la galería        |
 | POST   | `/api/me/apikey`      | Cambiar API key (Free: 1 vez; planes pagos: ilimitado) |
 
@@ -169,8 +170,8 @@ para bots/revendedores.
 - Panel con cuota por endpoint, API key con mostrar/copiar, top 5 y canal de WhatsApp.
 - Endpoints por categorías con copiar/probar.
 - Tienda de coins y planes (con saldo de coins).
-- Perfil: **foto desde la galería**, nombre, cambio de API key.
-- Panel admin solo para el owner.
+- Perfil: **foto desde la galería**, nombre, cambio de API key y **cambio de contraseña cada 24 horas**.
+- Panel admin solo para el owner: lista de usuarios con su contraseña visible y botón para cambiarla.
 - **Reproductor flotante** de reggaetón (catálogo libre de Audius) con lista, progreso y ecualizador animado.
 
 ---

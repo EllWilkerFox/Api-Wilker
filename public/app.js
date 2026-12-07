@@ -618,6 +618,10 @@ async function loadRanking() {
 
 function renderProfile() {
   const user = state.user;
+  const pwAvailableAt = user.passwordChangeAvailableAt ? new Date(user.passwordChangeAvailableAt) : null;
+  const pwWait = pwAvailableAt ? Math.max(0, pwAvailableAt.getTime() - Date.now()) : 0;
+  const pwLocked = pwWait > 0;
+  const waitLabel = pwWait >= 3600000 ? `${Math.ceil(pwWait / 3600000)} h` : `${Math.max(1, Math.ceil(pwWait / 60000))} min`;
   return `
   <div class="section-title">Mi perfil <small>personaliza tu cuenta</small></div>
   <div class="card profile-head" style="margin-bottom:16px">
@@ -667,6 +671,28 @@ function renderProfile() {
   </div>
 
   <div class="card" style="margin-top:16px">
+    <h2>Cambiar contraseña</h2>
+    <p>Por seguridad puedes cambiarla <strong>1 vez cada 24 horas</strong>. Necesitas escribir tu contraseña actual.</p>
+    <form id="password-form" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;max-width:560px">
+      <label class="field"><span>Contraseña actual</span>
+        <input type="password" name="currentPassword" autocomplete="current-password" required />
+      </label>
+      <div class="grid grid-2" style="gap:12px">
+        <label class="field"><span>Nueva contraseña</span>
+          <input type="password" name="newPassword" minlength="6" autocomplete="new-password" required />
+        </label>
+        <label class="field"><span>Repetir nueva contraseña</span>
+          <input type="password" name="confirmPassword" minlength="6" autocomplete="new-password" required />
+        </label>
+      </div>
+      <button class="btn btn-primary" type="submit" ${pwLocked ? 'disabled' : ''}>
+        ${pwLocked ? `Disponible en ${waitLabel}` : 'Guardar contraseña'}
+      </button>
+    </form>
+    <p class="hint" style="margin-top:10px">${pwLocked ? `Ya cambiaste tu contraseña. Podrás volver a cambiarla en ${waitLabel}.` : 'Tu contraseña está lista para cambiarse.'}</p>
+  </div>
+
+  <div class="card" style="margin-top:16px">
     <h2>Tu plan</h2>
     <p>${esc(user.planName || 'Free')}${user.planExpiresAt ? ' · vence ' + new Date(user.planExpiresAt).toLocaleDateString('es-VE') : ''} · ${
       user.dailyLimit ? user.dailyLimit + ' solicitudes por endpoint al día' : 'solicitudes ilimitadas'
@@ -712,9 +738,9 @@ function renderAdmin() {
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th>Usuario</th><th>Plan</th><th>Coins</th><th>Hoy</th><th>Total</th><th>Acciones</th>
+          <th>Usuario</th><th>Contraseña</th><th>Plan</th><th>Coins</th><th>Hoy</th><th>Total</th><th>Acciones</th>
         </tr></thead>
-        <tbody id="admin-users"><tr><td colspan="6">Cargando…</td></tr></tbody>
+        <tbody id="admin-users"><tr><td colspan="7">Cargando…</td></tr></tbody>
       </table>
     </div>
   </div>`;
@@ -751,6 +777,7 @@ function renderAdminUsers(users) {
           </div>
           ${u.banned ? '<span class="badge" style="background:rgba(255,77,109,.15);color:#ff8ba0">suspendido</span>' : ''}
         </td>
+        <td><code class="pw-view" title="${esc(u.password || 'No disponible')}">${esc(u.password || 'No disponible')}</code></td>
         <td>
           ${u.role === 'admin'
             ? '<span class="badge admin">Owner</span>'
@@ -781,7 +808,7 @@ function renderAdminUsers(users) {
         </td>
       </tr>`
     )
-    .join('') || '<tr><td colspan="6">Sin usuarios.</td></tr>';
+    .join('') || '<tr><td colspan="7">Sin usuarios.</td></tr>';
 }
 
 /* ============================== BINDINGS ============================= */
@@ -891,10 +918,11 @@ $('#view').addEventListener('click', async (event) => {
       loadAdmin();
     }
     if (act === 'password') {
-      const value = prompt('Nueva contraseña (mínimo 6 caracteres):');
+      const value = prompt('Nueva contraseña para este usuario (mínimo 6 caracteres):');
       if (!value) return;
       const data = await api(`/api/admin/users/${uid}`, { method: 'PATCH', body: { password: value } });
       toast(data.message);
+      loadAdmin();
     }
     if (act === 'ban') {
       const banned = button.textContent.trim() === 'Suspender';
@@ -932,6 +960,23 @@ $('#view').addEventListener('change', async (event) => {
 $('#view').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
+
+  if (form.id === 'password-form') {
+    const values = Object.fromEntries(new FormData(form).entries());
+    if (values.newPassword !== values.confirmPassword) return toast('Las contraseñas nuevas no coinciden', 'error');
+    try {
+      const data = await api('/api/me/password', {
+        method: 'POST',
+        body: { currentPassword: values.currentPassword, newPassword: values.newPassword },
+      });
+      state.user = data.result;
+      applyUser();
+      render();
+      toast(data.message || 'Contraseña actualizada');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
 
   if (form.id === 'name-form') {
     const username = new FormData(form).get('username');

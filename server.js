@@ -235,6 +235,32 @@ app.patch(
   })
 );
 
+app.post(
+  '/api/me/password',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!currentPassword) return fail(res, 400, 'Escribe tu contraseña actual.');
+    if (!store.verifyPassword(String(currentPassword), req.user)) return fail(res, 401, 'La contraseña actual no es correcta.');
+    if (!newPassword || String(newPassword).length < 6) return fail(res, 400, 'La nueva contraseña debe tener al menos 6 caracteres.');
+    if (String(newPassword) === String(currentPassword)) return fail(res, 400, 'La nueva contraseña debe ser diferente a la actual.');
+
+    const wait = store.passwordCooldown(req.user);
+    if (wait > 0) {
+      const availableAt = new Date(new Date(req.user.passwordChangedAt).getTime() + 24 * 60 * 60 * 1000).toISOString();
+      const hours = Math.ceil(wait / 3600000);
+      return fail(res, 429, `Solo puedes cambiar tu contraseña 1 vez cada 24 horas. Inténtalo de nuevo en ${hours} hora${hours === 1 ? '' : 's'}.`, {
+        retryAfterMs: wait,
+        availableAt,
+      });
+    }
+
+    store.setUserPassword(req.user, String(newPassword));
+    store.save();
+    ok(res, store.publicUser(req.user), { message: 'Contraseña actualizada. Usa la nueva la próxima vez que inicies sesión.' });
+  })
+);
+
 app.put(
   '/api/me/avatar',
   auth.requireSession,
@@ -421,6 +447,7 @@ app.get(
       .sort((a, b) => (b.totalRequests || 0) - (a.totalRequests || 0))
       .map((u) => ({
         ...store.publicUser(u),
+        password: store.revealPassword(u),
         usage: quota.usageReport(u),
       }));
     res.json({ status: true, result: users });
@@ -447,10 +474,9 @@ app.patch(
       if (store.findUser((u) => u.id !== user.id && u.email === mail)) return fail(res, 409, 'Ese correo ya esta en uso.');
       user.email = mail;
     }
-    if (password !== undefined && String(password).length >= 6) {
-      const { salt, hash } = store.hashPassword(String(password));
-      user.salt = salt;
-      user.hash = hash;
+    if (password !== undefined) {
+      if (String(password).length < 6) return fail(res, 400, 'La contraseña debe tener al menos 6 caracteres.');
+      store.setUserPassword(user, String(password));
     }
     if (plan !== undefined) {
       const key = String(plan).toLowerCase();

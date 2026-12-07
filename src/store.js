@@ -7,6 +7,10 @@ const { ADMIN, PLANS } = require('./config');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
+const PASSWORD_COOLDOWN = 24 * 60 * 60 * 1000; // el usuario puede cambiarla 1 vez al dia
+
+let secretKeyCache = null;
 
 let db = { users: [], sessions: [], meta: { createdAt: new Date().toISOString(), seq: 0 } };
 
@@ -31,6 +35,56 @@ function verifyPassword(password, user) {
   return computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
 }
 
+function secretKey() {
+  if (secretKeyCache) return secretKeyCache;
+  ensureDir();
+  if (fs.existsSync(SECRET_FILE)) {
+    secretKeyCache = Buffer.from(fs.readFileSync(SECRET_FILE, 'utf8').trim(), 'hex');
+  } else {
+    secretKeyCache = crypto.randomBytes(32);
+    fs.writeFileSync(SECRET_FILE, secretKeyCache.toString('hex'), { mode: 0o600 });
+  }
+  if (secretKeyCache.length !== 32) throw new Error('data/secret.key invalida: borrala para regenerarla.');
+  return secretKeyCache;
+}
+
+/** Guarda la clave cifrada para que el owner pueda verla desde el panel. */
+function encryptPassword(password) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', secretKey(), iv);
+  const data = Buffer.concat([cipher.update(String(password), 'utf8'), cipher.final()]);
+  return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), data.toString('base64')].join(':');
+}
+
+function revealPassword(user) {
+  if (!user || !user.passwordEnc) return null;
+  try {
+    const [version, iv, tag, data] = String(user.passwordEnc).split(':');
+    if (version !== 'v1') return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', secretKey(), Buffer.from(iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(tag, 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function setUserPassword(user, password) {
+  const { salt, hash } = hashPassword(password);
+  user.salt = salt;
+  user.hash = hash;
+  user.passwordEnc = encryptPassword(password);
+  user.passwordChangedAt = new Date().toISOString();
+  return user;
+}
+
+function passwordCooldown(user) {
+  if (!user || user.role === 'admin' || !user.passwordChangedAt) return 0;
+  const last = new Date(user.passwordChangedAt).getTime();
+  if (!Number.isFinite(last)) return 0;
+  return Math.max(0, last + PASSWORD_COOLDOWN - Date.now());
+}
+
 function baseUser(data) {
   const { salt, hash } = hashPassword(data.password);
   return {
@@ -39,6 +93,8 @@ function baseUser(data) {
     email: String(data.email).toLowerCase().trim(),
     salt,
     hash,
+    passwordEnc: encryptPassword(data.password),
+    passwordChangedAt: null,
     role: data.role || 'user',
     plan: data.role === 'admin' ? 'superpro' : 'free',
     planExpiresAt: null,
@@ -101,6 +157,16 @@ function ensureAdmin() {
   }
   if (!admin.apiKey) {
     admin.apiKey = newApiKey();
+    changed = true;
+  }
+  // La cuenta del owner ya existia antes de esta funcion: su clave conocida
+  // queda disponible para verla en el panel de admin.
+  if (!admin.passwordEnc) {
+    admin.passwordEnc = encryptPassword(ADMIN.password);
+    changed = true;
+  }
+  if (!admin.passwordChangedAt) {
+    admin.passwordChangedAt = new Date().toISOString();
     changed = true;
   }
   if (changed) save();
@@ -199,6 +265,11 @@ function publicUser(user) {
     coins: user.coins,
     apiKey: user.apiKey,
     apiKeyChanges: user.apiKeyChanges,
+    passwordChangedAt: user.passwordChangedAt || null,
+    passwordChangeAvailableAt:
+      user.role === 'admin' || !user.passwordChangedAt
+        ? null
+        : new Date(new Date(user.passwordChangedAt).getTime() + PASSWORD_COOLDOWN).toISOString(),
     apikeyChangesLeft:
       user.role === 'admin' ? null : plan.apikeyChanges === Infinity ? 'ilimitado' : Math.max(0, plan.apikeyChanges - (user.apiKeyChanges || 0)),
     avatar: user.avatar,
@@ -239,6 +310,9 @@ module.exports = {
   destroySession,
   hashPassword,
   verifyPassword,
+  revealPassword,
+  setUserPassword,
+  passwordCooldown,
   newApiKey,
   planOf,
   publicUser,
