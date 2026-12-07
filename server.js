@@ -21,6 +21,8 @@ const spotify = require('./src/scrapers/spotify');
 const music = require('./src/music');
 const brat = require('./src/brat');
 
+store.load();
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -544,7 +546,6 @@ app.get('/api/health', (req, res) => {
       uptime: Math.round(process.uptime()),
       node: process.version,
       users: store.getDb().users.length,
-      database: store.usingCloud() ? 'postgres' : 'local',
       ffmpeg: Boolean(youtube.ffmpegPath),
       time: new Date().toISOString(),
     },
@@ -836,38 +837,10 @@ app.use((err, req, res, next) => {
   });
 });
 
-async function start() {
-  await store.init();
-
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`\n  API WILKER v1.0.0  ->  http://localhost:${PORT}`);
-    console.log(`  Owner: ${OWNER.name} | Admin: ${ADMIN.email}`);
-    console.log(`  Almacenamiento: ${store.usingCloud() ? 'Postgres + cache local' : 'solo data/db.json'}`);
-    console.log(`  ffmpeg: ${youtube.ffmpegPath ? 'ok' : 'no disponible'}\n`);
-  });
-
-  let shuttingDown = false;
-  async function shutdown(signal) {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`[server] ${signal}: guardando estado...`);
-    try {
-      await store.close();
-    } catch (err) {
-      console.error('[server] error al guardar:', err.message);
-    }
-    const force = setTimeout(() => process.exit(0), 5000);
-    if (typeof force.unref === 'function') force.unref();
-    server.close(() => process.exit(0));
-  }
-
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
-}
-
-start().catch((err) => {
-  console.error('[server] no se pudo iniciar:', err);
-  process.exit(1);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n  API WILKER v1.0.0  ->  http://localhost:${PORT}`);
+  console.log(`  Owner: ${OWNER.name} | Admin: ${ADMIN.email}`);
+  console.log(`  ffmpeg: ${youtube.ffmpegPath ? 'ok' : 'no disponible'}\n`);
 });
 
 module.exports = app;
