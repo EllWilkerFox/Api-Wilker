@@ -188,7 +188,7 @@ function go(view) {
   state.view = view;
   $$('.nav-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === view));
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 $$('.nav-btn').forEach((btn) => btn.addEventListener('click', () => go(btn.dataset.view)));
@@ -222,7 +222,7 @@ async function loadCatalog() {
   try {
     const data = await api('/api/catalog');
     state.catalog = data;
-    if (state.view === 'endpoints') render();
+    if (state.view === 'endpoints' || state.view === 'dashboard') render();
   } catch (err) {
     console.warn(err.message);
   }
@@ -976,6 +976,7 @@ const player = {
   index: 0,
   audio: $('#audio'),
   playing: false,
+  listRendered: false,
 };
 
 function renderTrack(track) {
@@ -1002,6 +1003,7 @@ function setPlaying(playing) {
 }
 
 function renderPlayerList() {
+  if (player.listRendered) return;
   const list = $('#player-list');
   list.innerHTML = player.tracks
     .map(
@@ -1011,6 +1013,7 @@ function renderPlayerList() {
       </div>`
     )
     .join('');
+  player.listRendered = true;
 }
 
 async function loadPlaylist() {
@@ -1022,7 +1025,7 @@ async function loadPlaylist() {
       $('#track-title').textContent = 'Sin música disponible';
       return;
     }
-    renderPlayerList();
+    /* la lista se pinta solo al abrirla, para no crear 40 nodos al entrar */
     playTrack(0, false);
   } catch {
     $('#track-title').textContent = 'No se pudo cargar la música';
@@ -1043,7 +1046,8 @@ $('#player-toggle').addEventListener('click', () => {
 $('#player-next').addEventListener('click', () => playTrack(player.index + 1, true));
 
 $('#player-expand').addEventListener('click', () => {
-  $('#player').classList.toggle('expanded');
+  const open = $('#player').classList.toggle('expanded');
+  if (open) renderPlayerList();
 });
 
 $('#player-list').addEventListener('click', (event) => {
@@ -1053,8 +1057,9 @@ $('#player-list').addEventListener('click', (event) => {
 
 player.audio.addEventListener('timeupdate', () => {
   if (!player.audio.duration) return;
-  const pct = (player.audio.currentTime / player.audio.duration) * 100;
-  $('#progress-bar').style.width = `${pct}%`;
+  const pct = player.audio.currentTime / player.audio.duration;
+  // transform en vez de width: no fuerza recalculo de layout en cada tick
+  $('#progress-bar').style.transform = `scaleX(${pct})`;
 });
 
 player.audio.addEventListener('ended', () => playTrack(player.index + 1, true));
@@ -1065,8 +1070,6 @@ player.audio.addEventListener('pause', () => setPlaying(false));
 
 async function init() {
   $('#year').textContent = new Date().getFullYear();
-  loadCatalog();
-  loadShop();
   loadPlaylist();
 
   if (!state.token) {
@@ -1074,6 +1077,8 @@ async function init() {
     return;
   }
 
+  loadCatalog();
+  loadShop();
   try {
     const data = await api('/api/me');
     state.user = data.user;

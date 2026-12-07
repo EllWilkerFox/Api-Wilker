@@ -66,32 +66,30 @@ button { font-family: inherit; }
     linear-gradient(rgba(0, 255, 163, 0.055) 1px, transparent 1px),
     linear-gradient(90deg, rgba(0, 179, 255, 0.055) 1px, transparent 1px);
   background-size: 56px 56px;
-  transform: perspective(600px) rotateX(58deg) translateY(-6%);
+  will-change: transform;
+  transform: perspective(600px) rotateX(58deg) translate3d(0, -6%, 0);
   animation: gridMove 22s linear infinite;
   mask-image: radial-gradient(circle at 50% 40%, #000 25%, transparent 78%);
 }
 
+/* el bucle anima solo transform (capa GPU) en vez de background-position (repintado) */
 @keyframes gridMove {
-  from { background-position: 0 0, 0 0; }
-  to { background-position: 0 56px, 56px 0; }
+  from { transform: perspective(600px) rotateX(58deg) translate3d(0, -6%, 0); }
+  to { transform: perspective(600px) rotateX(58deg) translate3d(0, calc(-6% + 56px), 0); }
 }
 
+/* orbes: degradado radial fijo en vez de filter: blur(90px) animado.
+   Al moverlos el navegador tenia que mezclar una capa enorme en cada frame
+   y eso era lo que hacia que todo el panel fuera a tirones. */
 .orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.5;
-  animation: float 18s ease-in-out infinite;
+  opacity: 0.55;
 }
 
-.orb-a { width: 520px; height: 520px; background: #00ffa3; top: -160px; left: -120px; }
-.orb-b { width: 460px; height: 460px; background: #00b3ff; bottom: -180px; right: -100px; animation-delay: -6s; }
-.orb-c { width: 380px; height: 380px; background: #b26bff; top: 42%; left: 62%; opacity: 0.22; animation-delay: -12s; }
-
-@keyframes float {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(40px, -36px, 0) scale(1.08); }
-}
+.orb-a { width: 620px; height: 620px; background: radial-gradient(circle, rgba(0, 255, 163, 0.5), rgba(0, 255, 163, 0.16) 38%, transparent 66%); top: -200px; left: -170px; }
+.orb-b { width: 560px; height: 560px; background: radial-gradient(circle, rgba(0, 179, 255, 0.45), rgba(0, 179, 255, 0.14) 38%, transparent 66%); bottom: -220px; right: -150px; }
+.orb-c { width: 460px; height: 460px; background: radial-gradient(circle, rgba(178, 107, 255, 0.3), transparent 62%); top: 42%; left: 62%; opacity: 0.3; }
 
 .scanline {
   position: absolute;
@@ -134,14 +132,16 @@ button { font-family: inherit; }
   background-clip: text;
   color: transparent;
   filter: drop-shadow(0 0 40px rgba(0, 255, 163, 0.45));
+  will-change: transform;
   animation: wPulse 6s ease-in-out infinite;
   position: relative;
   z-index: 2;
 }
 
+/* sin filter dentro del keyframe: el drop-shadow se rasteriza una sola vez */
 @keyframes wPulse {
-  0%, 100% { transform: translateY(0) rotate(-2deg) scale(1); filter: drop-shadow(0 0 34px rgba(0, 255, 163, 0.35)); }
-  50% { transform: translateY(-16px) rotate(2deg) scale(1.03); filter: drop-shadow(0 0 70px rgba(0, 179, 255, 0.55)); }
+  0%, 100% { transform: translateY(0) rotate(-2deg) scale(1); }
+  50% { transform: translateY(-16px) rotate(2deg) scale(1.03); }
 }
 
 .word-track {
@@ -152,6 +152,7 @@ button { font-family: inherit; }
   letter-spacing: 0.06em;
   color: transparent;
   -webkit-text-stroke: 1px rgba(0, 255, 163, 0.28);
+  will-change: transform;
   animation: marquee 26s linear infinite;
   opacity: 0.85;
 }
@@ -176,7 +177,6 @@ button { font-family: inherit; }
   background: linear-gradient(160deg, rgba(9, 26, 33, 0.92), rgba(4, 12, 17, 0.95));
   border: 1px solid var(--line);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(18px);
 }
 
 .auth-card::before {
@@ -372,8 +372,7 @@ button { font-family: inherit; }
   align-items: center;
   gap: 22px;
   padding: 14px clamp(14px, 3vw, 34px);
-  background: rgba(4, 10, 14, 0.82);
-  backdrop-filter: blur(18px);
+  background: rgba(4, 10, 14, 0.94);
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
@@ -569,8 +568,7 @@ button { font-family: inherit; }
 /* ------------------------------ modal ------------------------------ */
 .modal-back {
   position: fixed; inset: 0; z-index: 80;
-  background: rgba(2, 6, 9, 0.78);
-  backdrop-filter: blur(6px);
+  background: rgba(2, 6, 9, 0.88);
   display: grid; place-items: center;
   padding: 20px;
 }
@@ -696,7 +694,6 @@ td .mini { display: flex; gap: 6px; flex-wrap: wrap; }
   background: linear-gradient(160deg, rgba(8, 24, 31, 0.96), rgba(4, 11, 15, 0.97));
   border: 1px solid rgba(0, 255, 163, 0.28);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 30px rgba(0, 255, 163, 0.1);
-  backdrop-filter: blur(16px);
   overflow: hidden;
   transition: 0.3s;
 }
@@ -706,18 +703,19 @@ td .mini { display: flex; gap: 6px; flex-wrap: wrap; }
 .player-info strong { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-info small { font-size: 11px; color: var(--neon); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 
+/* ecualizador con transform: scaleY (compositor) en vez de animar height (layout) */
 .eq { display: flex; gap: 2px; align-items: flex-end; height: 22px; width: 22px; flex-shrink: 0; }
-.eq i { flex: 1; background: linear-gradient(180deg, var(--neon), var(--blue)); border-radius: 2px; height: 30%; animation: eqBar 1s ease-in-out infinite; }
+.eq i { flex: 1; height: 100%; background: linear-gradient(180deg, var(--neon), var(--blue)); border-radius: 2px; transform-origin: 50% 100%; transform: scaleY(0.3); animation: eqBar 1s ease-in-out infinite; }
 .eq i:nth-child(2) { animation-delay: 0.15s; }
 .eq i:nth-child(3) { animation-delay: 0.3s; }
 .eq i:nth-child(4) { animation-delay: 0.45s; }
 .eq i:nth-child(5) { animation-delay: 0.6s; }
-.player.paused .eq i { animation-play-state: paused; height: 22%; }
+.player.paused .eq i { animation-play-state: paused; }
 
-@keyframes eqBar { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+@keyframes eqBar { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
 
 .player-progress { height: 3px; background: rgba(255, 255, 255, 0.08); }
-.player-progress div { height: 100%; width: 0%; background: linear-gradient(90deg, var(--neon), var(--blue)); transition: width 0.25s linear; }
+.player-progress div { height: 100%; width: 100%; transform: scaleX(0); transform-origin: 0 50%; background: linear-gradient(90deg, var(--neon), var(--blue)); will-change: transform; }
 
 .player-list { max-height: 0; overflow: auto; transition: max-height 0.35s; }
 .player.expanded .player-list { max-height: 260px; }
@@ -790,6 +788,12 @@ td .mini { display: flex; gap: 6px; flex-wrap: wrap; }
   .stat .stat-label { font-size: 10.5px; }
   .section-title { font-size: 19px; }
   .card { padding: 18px; }
+}
+
+/* en moviles el fondo decorativo se queda quieto para no robar frames */
+@media (max-width: 700px) {
+  .bg-grid, .orb, .word-track { animation: none; will-change: auto; }
+  .orb { opacity: 0.4; }
 }
 
 @media (prefers-reduced-motion: reduce) {

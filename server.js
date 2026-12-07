@@ -6,6 +6,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
+const zlib = require('zlib');
 
 const { OWNER, ADMIN, PLANS, COIN_PACKS } = require('./src/config');
 const store = require('./src/store');
@@ -38,6 +39,38 @@ app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
+/* css/js del panel comprimidos en memoria: menos bytes al abrir la web */
+const PRECOMPRESSED = new Map();
+for (const file of ['styles.css', 'app.js']) {
+  try {
+    const raw = fs.readFileSync(path.join(PUBLIC_DIR, file));
+    PRECOMPRESSED.set(`/${file}`, {
+      raw,
+      gz: zlib.gzipSync(raw, { level: 9 }),
+      etag: `"${crypto.createHash('sha1').update(raw).digest('base64')}"`,
+      type: file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8',
+    });
+  } catch (err) {
+    console.warn('[assets] no se pudo precomprimir', file, err.message);
+  }
+}
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET') return next();
+  const asset = PRECOMPRESSED.get(req.path);
+  if (!asset) return next();
+  res.setHeader('Content-Type', asset.type);
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('ETag', asset.etag);
+  if (req.headers['if-none-match'] === asset.etag) return res.status(304).end();
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    res.setHeader('Content-Encoding', 'gzip');
+    return res.end(asset.gz);
+  }
+  res.end(asset.raw);
+});
+
 app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
 
 /* ------------------------------- helpers ------------------------------- */
