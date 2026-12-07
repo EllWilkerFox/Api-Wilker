@@ -29,12 +29,11 @@ Variables opcionales:
 | `TIKTOK_PROXY_URL`  | Proxy residencial opcional para TikTok (`http://user:pass@host:port`) |
 | `TIKTOK_COOKIE`     | Cookies de TikTok opcionales para buscar desde IPs bloqueadas |
 | `FACEBOOK_COOKIE`   | Cookies de Facebook opcionales para videos con restricción |
-| `DATABASE_URL`      | Connection string de PostgreSQL (Neon, Supabase, Render Postgres) |
-| `PGSSL`             | `disable` para Postgres local o interno sin SSL |
+| `DATABASE_URL`      | Connection string de Neon Postgres |
 
 Los datos se guardan en `data/db.json` (usuarios, sesiones, cuotas) y las fotos en `public/avatars/`.
 
-### Base de datos Postgres opcional (Neon)
+### Base de datos Neon Postgres
 
 Render free borra el disco al reiniciar. Con **Neon Postgres** el estado completo (usuarios, sesiones,
 API keys, cuotas, planes y coins) queda en la nube. Solo necesitas una variable, sin JSON de cuenta de
@@ -50,8 +49,7 @@ La API crea sola la tabla `wilker_state`; no tienes que ejecutar SQL. Guarda tod
 JSONB en una fila y mantiene `data/db.json` como caché local. El plan gratis de Neon incluye 1 GB de
 almacenamiento y la base despierta sola después de estar inactiva.
 
-También sirve cualquier PostgreSQL: Supabase, Render Postgres o uno propio. Si el servidor no usa SSL,
-agrega `PGSSL=disable`. Las fotos de perfil siguen en `public/avatars/`, igual que antes.
+Las fotos de perfil siguen en `public/avatars/`, igual que antes.
 
 ---
 

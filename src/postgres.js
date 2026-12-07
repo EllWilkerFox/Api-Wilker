@@ -1,14 +1,13 @@
 'use strict';
 
 /**
- * Persistencia opcional en PostgreSQL (Neon, Supabase, Render Postgres...).
+ * Persistencia opcional en Neon Postgres.
  *
  * Solo necesita DATABASE_URL. Guarda todo el estado de la API como un JSONB
  * en una fila, igual que data/db.json.
  *
  * Variables:
- *   DATABASE_URL   connection string de Postgres
- *   PGSSL=disable  desactiva SSL (para Postgres local o interno sin TLS)
+ *   DATABASE_URL   connection string de Neon Postgres
  *   PG_POOL_MAX    conexiones maximas del pool (default 3)
  */
 
@@ -50,7 +49,7 @@ function init() {
       max,
       connectionTimeoutMillis: 15000,
       idleTimeoutMillis: 30000,
-      ssl: process.env.PGSSL === 'disable' || local ? false : { rejectUnauthorized: false },
+      ssl: local ? false : { rejectUnauthorized: false },
     });
     pool.on('error', (err) => console.error('[postgres] conexion inactiva:', err.message));
     console.log('[postgres] conexion configurada');
