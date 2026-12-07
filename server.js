@@ -16,9 +16,9 @@ const auth = require('./src/auth');
 const youtube = require('./src/scrapers/youtube');
 const tiktok = require('./src/scrapers/tiktok');
 const pinterest = require('./src/scrapers/pinterest');
-const mediafire = require('./src/scrapers/mediafire');
 const spotify = require('./src/scrapers/spotify');
 const music = require('./src/music');
+const brat = require('./src/brat');
 
 store.load();
 
@@ -698,15 +698,6 @@ app.get(
 );
 
 app.get(
-  '/api/download/mediafire',
-  ...publicEndpoint('mediafire', async (req) => {
-    const url = req.query.url || req.query.q;
-    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de MediaFire).'), { status: 400 });
-    return mediafire.download(url);
-  })
-);
-
-app.get(
   '/api/download/spotify',
   ...publicEndpoint('spotify', async (req) => {
     const url = req.query.url || req.query.q || req.query.id;
@@ -722,6 +713,38 @@ app.get(
     if (!q) throw Object.assign(new Error('Falta el parametro q.'), { status: 400 });
     const tracks = await spotify.search(q, req.query.count);
     return { query: q, count: tracks.length, tracks };
+  })
+);
+
+/* ---------------------------------- brat ------------------------------- */
+
+app.get(
+  '/api/brat',
+  auth.apiAuth,
+  asyncRoute(async (req, res) => {
+    const text = req.query.text || req.query.q;
+    const file = await brat.generate(text, 'image');
+    const info = quota.consume(req.user, 'brat');
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `inline; filename="brat.${file.extension}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    if (info && info.remaining !== null) res.setHeader('X-Quota-Remaining', String(info.remaining));
+    res.send(file.buffer);
+  })
+);
+
+app.get(
+  '/api/bratvideo',
+  auth.apiAuth,
+  asyncRoute(async (req, res) => {
+    const text = req.query.text || req.query.q;
+    const file = await brat.generate(text, 'video');
+    const info = quota.consume(req.user, 'bratvideo');
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `inline; filename="bratvideo.${file.extension}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    if (info && info.remaining !== null) res.setHeader('X-Quota-Remaining', String(info.remaining));
+    res.send(file.buffer);
   })
 );
 

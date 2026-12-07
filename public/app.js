@@ -675,14 +675,23 @@ function renderProfile() {
     <p>Por seguridad puedes cambiarla <strong>1 vez cada 24 horas</strong>. Necesitas escribir tu contraseña actual.</p>
     <form id="password-form" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;max-width:560px">
       <label class="field"><span>Contraseña actual</span>
-        <input type="password" name="currentPassword" autocomplete="current-password" required />
+        <div class="pw-wrap">
+          <input type="password" name="currentPassword" autocomplete="current-password" required />
+          <button type="button" class="pw-eye" data-pw-toggle aria-label="Mostrar contraseña">Ver</button>
+        </div>
       </label>
       <div class="grid grid-2" style="gap:12px">
         <label class="field"><span>Nueva contraseña</span>
-          <input type="password" name="newPassword" minlength="6" autocomplete="new-password" required />
+          <div class="pw-wrap">
+            <input type="password" name="newPassword" minlength="6" autocomplete="new-password" required />
+            <button type="button" class="pw-eye" data-pw-toggle aria-label="Mostrar contraseña">Ver</button>
+          </div>
         </label>
         <label class="field"><span>Repetir nueva contraseña</span>
-          <input type="password" name="confirmPassword" minlength="6" autocomplete="new-password" required />
+          <div class="pw-wrap">
+            <input type="password" name="confirmPassword" minlength="6" autocomplete="new-password" required />
+            <button type="button" class="pw-eye" data-pw-toggle aria-label="Mostrar contraseña">Ver</button>
+          </div>
         </label>
       </div>
       <button class="btn btn-primary" type="submit" ${pwLocked ? 'disabled' : ''}>
@@ -1012,6 +1021,19 @@ $('#view').addEventListener('input', (event) => {
   $$('#admin-users tr[data-uid]').forEach((row) => {
     row.style.display = row.textContent.toLowerCase().includes(query) ? '' : 'none';
   });
+});
+
+/* ======================= MOSTRAR / OCULTAR CLAVE ===================== */
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-pw-toggle]');
+  if (!button) return;
+  const input = button.parentElement.querySelector('input');
+  if (!input) return;
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  button.textContent = showing ? 'Ver' : 'Ocultar';
+  button.setAttribute('aria-label', showing ? 'Mostrar contraseña' : 'Ocultar contraseña');
 });
 
 /* ============================ MUSIC PLAYER =========================== */

@@ -1,6 +1,6 @@
 # API WILKER
 
-API multimedia de **descargas y búsquedas** (YouTube MP3/MP4, TikTok, Pinterest, MediaFire, Spotify) con
+API multimedia de **descargas y búsquedas** (YouTube MP3/MP4, TikTok, Pinterest, Spotify) y **brat** con
 **cuentas, API keys, cuotas diarias, planes, coins, ranking y panel de administración**.
 Frontend neón animado (verde/azul) con reproductor de música flotante de reggaetón.
 
@@ -22,10 +22,12 @@ Requisitos: **Node.js 18+**. `ffmpeg-static` trae el binario de ffmpeg para conv
 
 Variables opcionales:
 
-| Variable     | Uso                                            |
-|--------------|------------------------------------------------|
-| `PORT`       | Puerto del servidor (default `3000`)           |
-| `PUBLIC_URL` | URL pública para los enlaces de descarga       |
+| Variable            | Uso                                                        |
+|---------------------|------------------------------------------------------------|
+| `PORT`              | Puerto del servidor (default `3000`)                       |
+| `PUBLIC_URL`        | URL pública para los enlaces de descarga                   |
+| `TIKTOK_PROXY_URL`  | Proxy residencial opcional para TikTok (`http://user:pass@host:port`) |
+| `TIKTOK_COOKIE`     | Cookies de TikTok opcionales para buscar desde IPs bloqueadas |
 
 Los datos se guardan en `data/db.json` (usuarios, sesiones, cuotas) y las fotos en `public/avatars/`.
 
@@ -115,11 +117,12 @@ Respuesta estándar:
 |-----------|----------|-------------|
 | YouTube | `GET /api/download/ytmp3?url=` | Audio **MP3 192 kbps** (ffmpeg). Devuelve `download_url` propio |
 | YouTube | `GET /api/download/ytmp4?url=` | Video **MP4** con audio |
-| TikTok | `GET /api/download/tiktok?url=` | Sin marca de agua, HD, MP3 del audio y fotos de carrusel |
-| TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda de videos |
+| TikTok | `GET /api/download/tiktok?url=` | Scraper directo de tiktok.com: sin marca de agua, HD, audio y fotos de carrusel |
+| TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda directa en TikTok (firmada; requiere IP residencial/proxy o cookie si TikTok bloquea) |
+| Brat | `GET /api/brat?text=` | Imagen PNG 1000×1000, fondo blanco y texto negro |
+| Brat | `GET /api/bratvideo?text=` | Video MP4 de 3 segundos con el mismo estilo brat |
 | Pinterest | `GET /api/download/pinterest?url=` | Imagen original o video MP4 |
 | Pinterest | `GET /api/search/pinterest?q=&count=` | Búsqueda de pins |
-| MediaFire | `GET /api/download/mediafire?url=` | Enlace directo + nombre + tamaño |
 | Spotify | `GET /api/download/spotify?url=` | MP3 + portada (catálogo libre emparejado) |
 | Spotify | `GET /api/search/spotify?q=` | Búsqueda de pistas descargables |
 | Música | `GET /api/music/playlist` | Playlist de reggaetón del reproductor |
@@ -170,7 +173,8 @@ para bots/revendedores.
 - Panel con cuota por endpoint, API key con mostrar/copiar, top 5 y canal de WhatsApp.
 - Endpoints por categorías con copiar/probar.
 - Tienda de coins y planes (con saldo de coins).
-- Perfil: **foto desde la galería**, nombre, cambio de API key y **cambio de contraseña cada 24 horas**.
+- Perfil: **foto desde la galería**, nombre, cambio de API key, **cambio de contraseña cada 24 horas** y
+  botones **Ver/Ocultar** en todos los campos de contraseña (login, registro y perfil).
 - Panel admin solo para el owner: lista de usuarios con su contraseña visible y botón para cambiarla.
 - **Reproductor flotante** de reggaetón (catálogo libre de Audius) con lista, progreso y ecualizador animado.
 
@@ -180,13 +184,14 @@ para bots/revendedores.
 
 - **YouTube**: usa `@distube/ytdl-core` y respaldo en instancias Piped (necesario cuando YouTube marca
   la IP del servidor como bot). Si ambos fallan, el endpoint responde con el error y **no descuenta cuota**.
-- **TikTok**: la descarga usa la API pública de tikwm. La **búsqueda** puede ser bloqueada por el anti-bot
-  de TikTok según la IP del servidor (desde una IP residencial funciona).
+- **TikTok**: scraper directo de `tiktok.com`, sin tikwm ni proveedores externos. La descarga lee el HTML
+  público del video. La búsqueda usa el endpoint web firmado (X-Dynosaur/X-Gnarly/X-Bogus). Si TikTok
+  devuelve una respuesta vacía desde una IP de datacenter, define `TIKTOK_PROXY_URL` con un proxy
+  residencial o `TIKTOK_COOKIE` con las cookies de una sesión de TikTok.
 - **Pinterest**: usa la API interna de Pinterest con cookie + CSRF (búsqueda y pins). Si Pinterest cambia
   el esquema, hay respaldo por HTML y oEmbed.
 - **Spotify**: no se distribuye audio protegido por DRM; se entrega la versión del catálogo libre
   (Audius) emparejada por título y artista, más la portada.
-- **MediaFire**: extrae el botón de descarga; requiere enlace público.
 - **Música**: catálogo libre de Audius (reggaetón/rap) transmitido por el proxy `/api/music/stream/:id`.
 
 ## 8. Licencia

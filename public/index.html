@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>API WILKER — Descargas, búsquedas y música</title>
-  <meta name="description" content="API Wilker: API de descargas de YouTube, TikTok, Pinterest, MediaFire y Spotify con cuentas, planes, coins, ranking y panel de administración." />
+  <meta name="description" content="API Wilker: API de descargas de YouTube, TikTok, Pinterest y Spotify, generador brat, cuentas, planes, coins, ranking y panel de administración." />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -50,7 +50,10 @@
         </label>
         <label class="field">
           <span>Contraseña</span>
-          <input type="password" name="password" placeholder="••••••••" autocomplete="current-password" required />
+          <div class="pw-wrap">
+            <input type="password" name="password" placeholder="••••••••" autocomplete="current-password" required />
+            <button type="button" class="pw-eye" data-pw-toggle aria-label="Mostrar contraseña">Ver</button>
+          </div>
         </label>
         <button class="btn btn-primary btn-block" type="submit">Entrar <span class="arrow">→</span></button>
         <p class="hint">Al entrar recibes tu API key automáticamente.</p>
@@ -67,7 +70,10 @@
         </label>
         <label class="field">
           <span>Contraseña</span>
-          <input type="password" name="password" placeholder="mínimo 6 caracteres" minlength="6" required />
+          <div class="pw-wrap">
+            <input type="password" name="password" placeholder="mínimo 6 caracteres" minlength="6" autocomplete="new-password" required />
+            <button type="button" class="pw-eye" data-pw-toggle aria-label="Mostrar contraseña">Ver</button>
+          </div>
         </label>
         <button class="btn btn-primary btn-block" type="submit">Crear cuenta gratis <span class="arrow">→</span></button>
         <p class="hint">100 solicitudes por endpoint al día, sin tarjeta.</p>
