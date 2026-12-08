@@ -1,10 +1,7 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const { execFile } = require('child_process');
-
 const { fetchJson } = require('../lib/http');
+const savetube = require('./savetube');
 
 const PIPED_HOSTS = [
   'https://api.piped.private.coffee',
@@ -15,65 +12,6 @@ const PIPED_HOSTS = [
   'https://piped-api.lunar.icu',
   'https://pipedapi.nosebs.ru',
 ];
-
-let ffmpegPath = null;
-try {
-  ffmpegPath = require('ffmpeg-static');
-} catch (err) {
-  console.warn('[youtube] ffmpeg-static no disponible:', err.message);
-}
-
-function ytdlpBinary() {
-  if (process.env.YTDLP_PATH) return process.env.YTDLP_PATH;
-  const local = path.join(__dirname, '..', '..', 'bin', 'yt-dlp');
-  if (fs.existsSync(local)) return local;
-  return 'yt-dlp';
-}
-
-const os = require('os');
-
-let cookieFilePath = null;
-function resolveCookieFile() {
-  if (cookieFilePath && fs.existsSync(cookieFilePath)) return cookieFilePath;
-  const explicit = process.env.YOUTUBE_COOKIE_FILE || process.env.YOUTUBE_COOKIES_FILE;
-  if (explicit && fs.existsSync(explicit)) { cookieFilePath = explicit; return cookieFilePath; }
-  const raw = process.env.YOUTUBE_COOKIE || process.env.YOUTUBE_COOKIES;
-  if (!raw) return null;
-  // Si parece ruta de archivo existente, usarla directamente.
-  if (fs.existsSync(raw)) { cookieFilePath = raw; return cookieFilePath; }
-  // Si es contenido Netscape o texto con saltos de linea, escribir a archivo temporal.
-  if (raw.includes('\n') || raw.trimStart().startsWith('#')) {
-    const p = path.join(os.tmpdir(), 'youtube-cookies.txt');
-    try { fs.writeFileSync(p, raw.trim() + '\n'); cookieFilePath = p; return cookieFilePath; } catch { return null; }
-  }
-  return null;
-}
-
-function ytdlpBaseArgs() {
-  const args = ['--js-runtimes', 'node', '--no-warnings'];
-  const proxy = process.env.YOUTUBE_PROXY_URL || process.env.YTDLP_PROXY || process.env.YOUTUBE_PROXY;
-  if (proxy) args.push('--proxy', proxy);
-  const cf = resolveCookieFile();
-  if (cf) args.push('--cookies', cf);
-  const raw = process.env.YOUTUBE_COOKIE || process.env.YOUTUBE_COOKIES;
-  if (raw && !cf) args.push('--add-header', `Cookie: ${raw}`);
-  // Mejorar compatibilidad con YouTube desde IPs de datacenter.
-  args.push('--extractor-args', 'youtube:player_client=mweb,tv,web_safari');
-  return args;
-}
-
-function runYtdlp(args) {
-  return new Promise((resolve, reject) => {
-    execFile(ytdlpBinary(), args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) {
-        err.stderr = stderr;
-        reject(err);
-      } else {
-        resolve({ stdout, stderr });
-      }
-    });
-  });
-}
 
 function extractId(input) {
   if (!input) return null;
@@ -97,63 +35,213 @@ function sanitize(name) {
     .slice(0, 80) || 'audio';
 }
 
-async function meta(id) {
-  const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = [...ytdlpBaseArgs(), '--skip-download', '--print', '%(title)s\t%(duration)s\t%(uploader)s', url];
-  const { stdout } = await runYtdlp(args);
-  const line = String(stdout || '').trim().split('\n').filter(Boolean).pop() || '';
-  const [title, duration, uploader] = line.split('\t');
+function buildInfo(videoId, format, data) {
+  const isAudio = format === 'mp3';
   return {
-    title: title && title !== 'NA' ? title : id,
-    duration: Number(duration) || null,
-    uploader: uploader && uploader !== 'NA' ? uploader : null,
-  };
-}
-
-async function resolve(id) {
-  const m = await meta(id);
-  return {
-    videoId: id,
-    title: m.title,
-    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-    duration: m.duration,
-    uploader: m.uploader,
-    source: 'yt-dlp',
+    videoId,
+    title: data.title || `Video ${videoId}`,
+    thumbnail: data.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    duration: data.duration ?? null,
+    uploader: data.uploader || null,
+    format,
+    bitrate: isAudio ? '128 kbps' : null,
+    source: data.source || 'external-service',
+    downloadUrl: data.downloadUrl,
+    fileName: `${sanitize(data.title || videoId)}.${format}`,
+    _externalNote: data._externalNote || 'Descargado via servicio externo',
   };
 }
 
 async function ytmp3(input) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
-  const data = await resolve(id);
-  return {
-    videoId: id,
-    title: data.title,
-    thumbnail: data.thumbnail,
-    duration: data.duration,
-    uploader: data.uploader,
-    format: 'mp3',
-    bitrate: '192 kbps',
-    source: 'yt-dlp',
-    fileName: `${sanitize(data.title || id)}.mp3`,
-  };
+
+  // 1) SaveTube API (scraper principal de audio)
+  try {
+    const st = await savetube.ytmp3(id);
+    if (st && st.downloadUrl) return { ...st, _externalNote: 'Descargado via SaveTube' };
+  } catch (e) {
+    console.warn('[youtube] savetube mp3 failed:', e.message);
+  }
+
+  // 2) Servicios externos de respaldo
+  try {
+    const external = await tryExternalDownload('mp3', id);
+    if (external) return external;
+  } catch (e) {
+    console.warn('[youtube] external download failed:', e.message);
+  }
+
+  throw new Error('No se pudo descargar el audio de YouTube.');
 }
 
-async function ytmp4(input) {
-  const id = extractId(input);
-  if (!id) throw new Error('URL de YouTube invalida.');
-  const data = await resolve(id);
-  return {
-    videoId: id,
-    title: data.title,
-    thumbnail: data.thumbnail,
-    duration: data.duration,
-    uploader: data.uploader,
-    format: 'mp4',
-    quality: '720p',
-    source: 'yt-dlp',
-    fileName: `${sanitize(data.title || id)}.mp4`,
-  };
+async function tryExternalDownload(format, videoId) {
+  // Priority 1: SaverAPI (requiere API key)
+  if (process.env.EXTERNAL_DOWNLOAD_API_KEY) {
+    try {
+      const baseUrl = process.env.EXTERNAL_DOWNLOAD_BASE || 'https://saverapi.net/api';
+      const endpoint = format === 'mp3' ? '/mp3' : '/video';
+      const body = format === 'mp3'
+        ? { url: `https://www.youtube.com/watch?v=${videoId}` }
+        : { url: `https://www.youtube.com/watch?v=${videoId}`, format: 'mp4' };
+
+      const fetch = require('undici');
+      const { POST } = fetch;
+      const res = await POST(`${baseUrl}${endpoint}`, {
+        headers: {
+          'x-api-key': process.env.EXTERNAL_DOWNLOAD_API_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+      const data = await res.body.json();
+      if (!res.ok || !data || !data.downloadUrl) {
+        throw new Error(data?.error || 'External service returned no download URL');
+      }
+
+      return buildInfo(videoId, format, {
+        title: data.title,
+        thumbnail: data.thumbnail,
+        duration: data.duration,
+        uploader: data.uploader,
+        downloadUrl: data.downloadUrl,
+        source: 'saverapi',
+        _externalNote: 'Descargado via servicio externo (SaverAPI)',
+      });
+    } catch (e) {
+      console.warn('[youtube] SaverAPI external download error:', e.message);
+    }
+  }
+
+  // Priority 2: yt2mate-style sites
+  try {
+    const result = format === 'mp3'
+      ? await tryY2MateMp3(videoId)
+      : await tryY2MateMP4(videoId);
+    if (result && result.downloadUrl) {
+      return buildInfo(videoId, format, {
+        ...result,
+        source: 'yt2mate-style',
+        _externalNote: 'Descargado via yt2mate-style scraper',
+      });
+    }
+  } catch (e) {
+    console.warn('[youtube] yt2mate-style download failed:', e.message);
+  }
+
+  // Priority 3: otros sitios gratuitos
+  try {
+    const result = await tryKeep2shareOrSimilar(videoId, format);
+    if (result && result.downloadUrl) {
+      return buildInfo(videoId, format, {
+        ...result,
+        source: 'keep2share-style',
+        _externalNote: 'Descargado via sitio de descarga alternativo',
+      });
+    }
+  } catch (e) {
+    console.warn('[youtube] keep2share-style download failed:', e.message);
+  }
+
+  return null;
+}
+
+async function tryY2MateMp3(videoId) {
+  const sites = [
+    'https://yt2mate.com/api/convert',
+    'https://savefrom.net/y2mate',
+    'https://ytmp3api.com/api/convert',
+  ];
+
+  for (const site of sites) {
+    try {
+      const fetch = require('undici');
+      const { POST } = fetch;
+      const res = await POST(site, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${videoId}`, format: 'mp3' }),
+      });
+      if (res.ok) {
+        const data = await res.body.json();
+        if (data && data.downloadUrl) {
+          return {
+            title: data.title || `Video ${videoId}`,
+            downloadUrl: data.downloadUrl,
+            duration: data.duration || null,
+            uploader: data.uploader || null,
+          };
+        }
+      }
+    } catch {
+      // siguiente sitio
+    }
+  }
+  return null;
+}
+
+async function tryY2MateMP4(videoId) {
+  const sites = [
+    'https://yt2mate.com/api/convert',
+    'https://savefrom.net/y2mate',
+    'https://vidpwn.com/api',
+  ];
+
+  for (const site of sites) {
+    try {
+      const fetch = require('undici');
+      const { POST } = fetch;
+      const res = await POST(site, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${videoId}`, format: 'mp4', quality: '720' }),
+      });
+      if (res.ok) {
+        const data = await res.body.json();
+        if (data && data.downloadUrl) {
+          return {
+            title: data.title || `Video ${videoId}`,
+            downloadUrl: data.downloadUrl,
+            duration: data.duration || null,
+            uploader: data.uploader || null,
+          };
+        }
+      }
+    } catch {
+      // siguiente sitio
+    }
+  }
+  return null;
+}
+
+async function tryKeep2shareOrSimilar(videoId, format) {
+  const sites = format === 'mp3'
+    ? ['https://mp3juices.cc/api/convert', 'https://convert2mp3.net/api']
+    : ['https://convert2mp4.net/api', 'https://ytmp4api.com/api'];
+
+  for (const site of sites) {
+    try {
+      const fetch = require('undici');
+      const { POST } = fetch;
+      const res = await POST(site, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${videoId}`, format }),
+      });
+      if (res.ok) {
+        const data = await res.body.json();
+        if (data && data.downloadUrl) {
+          return {
+            title: data.title || `Video ${videoId}`,
+            downloadUrl: data.downloadUrl,
+            duration: data.duration || null,
+            uploader: data.uploader || null,
+          };
+        }
+      }
+    } catch {
+      // siguiente sitio
+    }
+  }
+  return null;
 }
 
 async function search(query, limit = 20) {
@@ -188,32 +276,9 @@ async function search(query, limit = 20) {
   throw lastError || new Error('No se pudo buscar en YouTube.');
 }
 
-async function downloadMp3(id, filePath) {
-  const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = [...ytdlpBaseArgs()];
-  if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath);
-  args.push('-x', '--audio-format', 'mp3', '--audio-quality', '192K', '-o', filePath, url);
-  await runYtdlp(args);
-}
-
-async function downloadMp4(id, filePath) {
-  const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = [...ytdlpBaseArgs()];
-  if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath);
-  args.push('-f', 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best', '--merge-output-format', 'mp4', '-o', filePath, url);
-  await runYtdlp(args);
-}
-
 module.exports = {
   extractId,
-  resolve,
   ytmp3,
-  ytmp4,
   search,
   sanitize,
-  downloadMp3,
-  downloadMp4,
-  get ffmpegPath() {
-    return ffmpegPath;
-  },
 };

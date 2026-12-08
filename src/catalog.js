@@ -70,16 +70,6 @@ const ENDPOINTS = [
     quota: true,
   },
   {
-    id: 'ytmp4',
-    category: 'youtube',
-    method: 'GET',
-    path: '/api/download/ytmp4',
-    name: 'YouTube MP4',
-    description: 'Devuelve el video de YouTube en MP4 con audio, en la mejor calidad progresiva disponible.',
-    params: [{ name: 'url', required: true, description: 'URL o ID del video' }],
-    quota: true,
-  },
-  {
     id: 'ytsearch',
     category: 'youtube',
     method: 'GET',

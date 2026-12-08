@@ -6,8 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js",
-    "postinstall": "node scripts/install-ytdlp.js"
+    "dev": "node --watch server.js"
   },
   "keywords": [
     "api",

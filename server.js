@@ -646,7 +646,15 @@ app.get(
     const url = req.query.url || req.query.q || req.query.id;
     if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
     const info = await youtube.ytmp3(url);
-    const fileUrl = `${linkBase()}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    let downloadUrl = `${linkBase()}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    let sourceLabel = info.source;
+    
+    // Si vino de servicio externo, usar la URL directa del servicio
+    if (info._externalNote && info.downloadUrl) {
+      downloadUrl = info.downloadUrl;
+      sourceLabel = 'external-service';
+    }
+    
     return {
       title: info.title,
       videoId: info.videoId,
@@ -655,9 +663,10 @@ app.get(
       uploader: info.uploader,
       format: 'mp3',
       bitrate: info.bitrate,
-      source: info.source,
-      download_url: fileUrl,
+      source: sourceLabel,
+      download_url: downloadUrl,
       fileName: info.fileName,
+      _externalNote: info._externalNote,
     };
   })
 );
@@ -673,94 +682,30 @@ app.get(
     try {
       info = await youtube.ytmp3(id);
     } catch (err) {
-      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
+      return fail(res, 502, 'No se pudo obtener el audio: ' + String(err.message).slice(0, 180));
+    }
+    if (!info || !info.downloadUrl) {
+      return fail(res, 502, 'No se obtuvo URL de descarga.');
     }
     const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
-    const tmpPath = path.join(os.tmpdir(), `ytmp3-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
 
     try {
-      await youtube.downloadMp3(id, tmpPath);
-      res.setHeader('Content-Type', 'audio/mpeg');
+      const fetch = require('undici');
+      const resF = await fetch(info.downloadUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      });
+      if (!resF.ok) {
+        return fail(res, 502, 'La descarga externa fallo (HTTP ' + resF.status + ').');
+      }
+      const contentType = resF.headers.get('content-type') || 'audio/mpeg';
+      const contentLength = resF.headers.get('content-length');
+      res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.setHeader('Cache-Control', 'no-store');
-      const stream = fs.createReadStream(tmpPath);
-      stream.on('error', (err) => {
-        if (!res.headersSent) fail(res, 502, 'Error leyendo el archivo: ' + err.message);
-        else res.end();
-      });
-      stream.on('close', () => {
-        try { fs.unlinkSync(tmpPath); } catch {}
-      });
-      req.on('close', () => {
-        try { stream.destroy(); } catch {}
-      });
-      stream.pipe(res);
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      const stream = resF.body;
+      if (stream) { stream.pipe(res); } else { res.end(); }
     } catch (err) {
-      try { fs.unlinkSync(tmpPath); } catch {}
-      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
-      else res.end();
-    }
-  })
-);
-
-app.get(
-  '/api/download/ytmp4',
-  ...publicEndpoint('ytmp4', async (req) => {
-    const url = req.query.url || req.query.q || req.query.id;
-    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
-    const info = await youtube.ytmp4(url);
-    return {
-      title: info.title,
-      videoId: info.videoId,
-      thumbnail: info.thumbnail,
-      duration: info.duration,
-      uploader: info.uploader,
-      format: 'mp4',
-      quality: info.quality,
-      source: info.source,
-      download_url: `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
-      direct_url: `https://www.youtube.com/watch?v=${info.videoId}`,
-      fileName: `${youtube.sanitize(info.title)}.mp4`,
-    };
-  })
-);
-
-app.get(
-  '/api/download/ytmp4/file',
-  auth.apiAuth,
-  asyncRoute(async (req, res) => {
-    const id = String(req.query.id || req.query.url || '');
-    if (!id) return fail(res, 400, 'Falta el id del video.');
-
-    let info;
-    try {
-      info = await youtube.ytmp4(id);
-    } catch (err) {
-      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
-    }
-    const fileName = sanitizeFileName(info.fileName || `${info.title}.mp4`, 'video.mp4');
-    const tmpPath = path.join(os.tmpdir(), `ytmp4-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`);
-
-    try {
-      await youtube.downloadMp4(id, tmpPath);
-      res.setHeader('Content-Type', 'video/mp4');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      res.setHeader('Cache-Control', 'no-store');
-      const stream = fs.createReadStream(tmpPath);
-      stream.on('error', (err) => {
-        if (!res.headersSent) fail(res, 502, 'Error leyendo el archivo: ' + err.message);
-        else res.end();
-      });
-      stream.on('close', () => {
-        try { fs.unlinkSync(tmpPath); } catch {}
-      });
-      req.on('close', () => {
-        try { stream.destroy(); } catch {}
-      });
-      stream.pipe(res);
-    } catch (err) {
-      try { fs.unlinkSync(tmpPath); } catch {}
-      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
+      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180));
       else res.end();
     }
   })
