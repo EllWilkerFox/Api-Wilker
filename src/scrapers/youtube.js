@@ -1,5 +1,9 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+
 const { fetchJson } = require('../lib/http');
 
 const PIPED_HOSTS = [
@@ -19,21 +23,24 @@ try {
   console.warn('[youtube] ffmpeg-static no disponible:', err.message);
 }
 
-const { exec, constants } = require('youtube-dl-exec');
+function ytdlpBinary() {
+  if (process.env.YTDLP_PATH) return process.env.YTDLP_PATH;
+  const local = path.join(__dirname, '..', '..', 'bin', 'yt-dlp');
+  if (fs.existsSync(local)) return local;
+  return 'yt-dlp';
+}
 
-const YTDLP_BIN = constants.YOUTUBE_DL_PATH;
-
-function baseOpts() {
-  const opts = {
-    jsRuntimes: 'node',
-    noWarnings: true,
-    skipDownload: true,
-  };
-  if (ffmpegPath) opts.ffmpegLocation = ffmpegPath;
-  if (process.env.YOUTUBE_COOKIE) {
-    opts.addHeader = `Cookie: ${process.env.YOUTUBE_COOKIE}`;
-  }
-  return opts;
+function runYtdlp(args) {
+  return new Promise((resolve, reject) => {
+    execFile(ytdlpBinary(), args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+  });
 }
 
 function extractId(input) {
@@ -59,9 +66,10 @@ function sanitize(name) {
 }
 
 async function meta(id) {
-  const opts = { ...baseOpts(), print: '%(title)s\t%(duration)s\t%(uploader)s' };
-  const out = await exec(`https://www.youtube.com/watch?v=${id}`, opts);
-  const line = String(out.stdout || '').trim().split('\n').filter(Boolean).pop() || '';
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const args = ['--js-runtimes', 'node', '--no-warnings', '--skip-download', '--print', '%(title)s\t%(duration)s\t%(uploader)s', url];
+  const { stdout } = await runYtdlp(args);
+  const line = String(stdout || '').trim().split('\n').filter(Boolean).pop() || '';
   const [title, duration, uploader] = line.split('\t');
   return {
     title: title && title !== 'NA' ? title : id,
@@ -149,33 +157,19 @@ async function search(query, limit = 20) {
 }
 
 async function downloadMp3(id, filePath) {
-  const opts = {
-    ...baseOpts(),
-    output: filePath,
-    extractAudio: true,
-    audioFormat: 'mp3',
-    audioQuality: '192K',
-    skipDownload: false,
-  };
-  // baseOpts sets skipDownload:true; override
-  delete opts.skipDownload;
-  delete opts.print;
-  delete opts.flatPlaylist;
-  await exec(`https://www.youtube.com/watch?v=${id}`, opts);
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const args = ['--js-runtimes', 'node', '--no-warnings'];
+  if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath);
+  args.push('-x', '--audio-format', 'mp3', '--audio-quality', '192K', '-o', filePath, url);
+  await runYtdlp(args);
 }
 
 async function downloadMp4(id, filePath) {
-  const opts = {
-    ...baseOpts(),
-    output: filePath,
-    format: 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best',
-    mergeOutputFormat: 'mp4',
-    skipDownload: false,
-  };
-  delete opts.skipDownload;
-  delete opts.print;
-  delete opts.flatPlaylist;
-  await exec(`https://www.youtube.com/watch?v=${id}`, opts);
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const args = ['--js-runtimes', 'node', '--no-warnings'];
+  if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath);
+  args.push('-f', 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best', '--merge-output-format', 'mp4', '-o', filePath, url);
+  await runYtdlp(args);
 }
 
 module.exports = {
@@ -189,8 +183,5 @@ module.exports = {
   downloadMp4,
   get ffmpegPath() {
     return ffmpegPath;
-  },
-  get ytdlpPath() {
-    return YTDLP_BIN;
   },
 };
