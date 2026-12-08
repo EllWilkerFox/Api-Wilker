@@ -9,6 +9,7 @@
 const { signRequest } = require('../lib/tiktok-sign');
 
 const ORIGIN = 'https://www.tiktok.com';
+const TIKWM = 'https://www.tikwm.com';
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const SESSION_TTL = 1000 * 60 * 15;
@@ -297,8 +298,7 @@ async function resolveUrl(input) {
   return raw;
 }
 
-async function download(input) {
-  const url = await resolveUrl(input);
+async function downloadFromHtml(url) {
   const res = await tiktokFetch(url, {
     headers: browserHeaders({
       accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -313,10 +313,10 @@ async function download(input) {
   let item = state?.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct;
   if (!item && state?.ItemModule) item = Object.values(state.ItemModule)[0];
   if (!item) {
-    const blocked = /captcha|verify|login|Just a moment/i.test(html);
+    const blocked = /captcha|verify|waf|slardar|Just a moment/i.test(html);
     throw new Error(
       blocked
-        ? 'TikTok pidio verificacion desde esta IP. Configura TIKTOK_PROXY_URL con un proxy residencial o define TIKTOK_COOKIE.'
+        ? 'TikTok bloqueo la peticion desde esta IP (WAF/verificacion).'
         : 'TikTok no devolvio los datos del video. Verifica que sea publico.'
     );
   }
@@ -327,6 +327,127 @@ async function download(input) {
     throw new Error('TikTok no entrego un enlace de descarga para este video.');
   }
   return normalized;
+}
+
+function tikwmNormalize(data) {
+  if (!data || !data.id) return null;
+  const play = data.play || data.hdplay || null;
+  const hd = data.hdplay || data.play || null;
+  const images = Array.isArray(data.images) ? data.images.filter(Boolean) : [];
+  return {
+    id: String(data.id),
+    title: data.title || '',
+    cover: data.cover || data.origin_cover || null,
+    duration: Number(data.duration) || null,
+    createdAt: data.create_time ? new Date(Number(data.create_time) * 1000).toISOString() : null,
+    author: {
+      username: data.author?.unique_id || null,
+      nickname: data.author?.nickname || null,
+      avatar: data.author?.avatar || null,
+    },
+    stats: {
+      plays: data.play_count ?? null,
+      likes: data.digg_count ?? null,
+      comments: data.comment_count ?? null,
+      shares: data.share_count ?? null,
+    },
+    video: {
+      no_watermark: play,
+      hd,
+      watermark: data.wmplay || play,
+      variants: [],
+    },
+    music: data.music_info
+      ? {
+          title: data.music_info.title || null,
+          author: data.music_info.author || null,
+          url: data.music_info.play || null,
+        }
+      : null,
+    images,
+    source: 'tiktok',
+  };
+}
+
+async function downloadFromTikwm(url) {
+  const api = `${TIKWM}/api/?url=${encodeURIComponent(url)}&hd=1`;
+  const res = await tiktokFetch(api, {
+    headers: browserHeaders({ accept: 'application/json, text/plain, */*', referer: `${TIKWM}/` }),
+  });
+  if (res.status !== 200) throw new Error(`tikwm respondio HTTP ${res.status}`);
+  const body = await res.json();
+  if (body.code !== 0 || !body.data) {
+    throw new Error(body.msg || 'tikwm no devolvio el video');
+  }
+  const normalized = tikwmNormalize(body.data);
+  if (!normalized) throw new Error('tikwm devolvio datos incompletos');
+  if (!normalized.video.no_watermark && !normalized.images.length) {
+    throw new Error('tikwm no entrego un enlace de descarga');
+  }
+  return normalized;
+}
+
+async function download(input) {
+  const url = await resolveUrl(input);
+  const errors = [];
+
+  try {
+    return await downloadFromHtml(url);
+  } catch (err) {
+    errors.push(err.message);
+  }
+
+  try {
+    return await downloadFromTikwm(url);
+  } catch (err) {
+    errors.push(`respaldo: ${err.message}`);
+  }
+
+  throw new Error(`No se pudo descargar el video de TikTok (${errors.join(' | ')}).`);
+}
+
+function tikwmSearchItem(row) {
+  if (!row) return null;
+  const id = row.video_id || row.aweme_id || row.id || null;
+  const author = row.author || {};
+  const username = author.unique_id || row.unique_id || null;
+  return {
+    id: id ? String(id) : null,
+    title: row.title || row.desc || '',
+    cover: row.cover || row.origin_cover || null,
+    duration: Number(row.duration) || null,
+    url:
+      id && username
+        ? `${ORIGIN}/@${username}/video/${id}`
+        : id
+          ? `${ORIGIN}/video/${id}`
+          : null,
+    author: {
+      username,
+      nickname: author.nickname || row.author_name || null,
+    },
+    stats: {
+      plays: row.play_count ?? null,
+      likes: row.digg_count ?? null,
+      comments: row.comment_count ?? null,
+    },
+    download_url: row.play || row.hdplay || null,
+  };
+}
+
+async function searchTikwm(keyword, limit) {
+  const api = `${TIKWM}/api/feed/search?keywords=${encodeURIComponent(keyword)}&count=${limit}&cursor=0`;
+  const res = await tiktokFetch(api, {
+    headers: browserHeaders({ accept: 'application/json, text/plain, */*', referer: `${TIKWM}/` }),
+  });
+  const text = await res.text();
+  if (res.status !== 200 || !text.trim().startsWith('{')) {
+    throw new Error(`tikwm no respondio (HTTP ${res.status})`);
+  }
+  const body = JSON.parse(text);
+  if (body.code !== 0 || !body.data) throw new Error(body.msg || 'tikwm no devolvio resultados');
+  const rows = body.data.videos || body.data.itemList || body.data.list || [];
+  return rows.map(tikwmSearchItem).filter((row) => row && row.id);
 }
 
 async function search(query, count = 12) {
@@ -389,7 +510,19 @@ async function search(query, count = 12) {
     }
   }
 
-  throw new Error(String(lastError?.message || 'Busqueda de TikTok no disponible.').slice(0, 260));
+  // La API web de TikTok responde vacio desde IPs de datacenter; se intenta el
+  // respaldo publico y, si tampoco responde, se explica como habilitarlo.
+  try {
+    const fallback = await searchTikwm(keyword, limit);
+    if (fallback.length) return fallback.slice(0, limit);
+  } catch (err) {
+    lastError = err;
+  }
+
+  const detail = String(lastError?.message || '').slice(0, 120);
+  throw new Error(
+    `TikTok bloquea las busquedas desde la IP de este servidor. Define TIKTOK_PROXY_URL con un proxy HTTP(S) residencial, o TIKTOK_COOKIE con una sesion iniciada, y reintenta. ${detail}`.trim()
+  );
 }
 
 module.exports = { download, search, normalizeVideo, normalizeSearchItem };

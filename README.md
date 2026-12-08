@@ -142,8 +142,8 @@ Respuesta estándar:
 | YouTube | `GET /api/download/youtube/info?url=` | Metadatos del video y **formatos disponibles** (audio y video), cada uno con su enlace de descarga |
 | YouTube | `GET /api/download/ytmp3?url=` | Audio **MP3** (128 kbps). Devuelve `download_url` |
 | YouTube | `GET /api/download/ytmp4?url=&quality=` | Video **MP4** con audio, de 144p a 2160p (por defecto 720p) |
-| TikTok | `GET /api/download/tiktok?url=` | Scraper directo de tiktok.com: sin marca de agua, HD, audio y fotos de carrusel |
-| TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda directa en TikTok (firmada; requiere IP residencial/proxy o cookie si TikTok bloquea) |
+| TikTok | `GET /api/download/tiktok?url=` | Scraper directo de tiktok.com (respaldo tikwm si TikTok bloquea la IP): sin marca de agua, HD, audio y fotos de carrusel |
+| TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda en TikTok (firmada + respaldo tikwm); desde IP de datacenter necesita `TIKTOK_COOKIE` o `TIKTOK_PROXY_URL` |
 | Facebook | `GET /api/download/facebook?url=` | Video público de Facebook o Reel en MP4, con enlace HD y SD |
 | Brat | `GET /api/brat?text=` | Imagen PNG 1000×1000, fondo blanco y texto negro |
 | Brat | `GET /api/bratvideo?text=` | Video MP4 de 3 segundos con el mismo estilo brat |
@@ -218,10 +218,14 @@ para bots/revendedores.
   usa instancias Piped. `ytinfo` devuelve solo las calidades que el video tiene realmente y, si se pide una
   que no existe, `quality` en la respuesta indica la que se entrego. Si todo falla, el endpoint responde
   con el error y **no descuenta cuota**.
-- **TikTok**: scraper directo de `tiktok.com`, sin tikwm ni proveedores externos. La descarga lee el HTML
-  público del video. La búsqueda usa el endpoint web firmado (X-Dynosaur/X-Gnarly/X-Bogus). Si TikTok
-  devuelve una respuesta vacía desde una IP de datacenter, define `TIKTOK_PROXY_URL` con un proxy
-  residencial o `TIKTOK_COOKIE` con las cookies de una sesión de TikTok.
+- **TikTok**: la descarga lee el HTML público del video y, si TikTok responde con su página de bloqueo
+  (WAF) o sin datos, reintenta con el respaldo público `tikwm.com/api` (sin clave). La búsqueda usa el
+  endpoint web firmado (X-Dynosaur/X-Gnarly/X-Bogus) y luego el respaldo `tikwm.com/api/feed/search`.
+  TikTok devuelve **cuerpo vacío** en sus APIs (`recommend`, `search`, `challenge`, `item/detail`) cuando
+  la IP es de datacenter, aunque el HTML del video sí carga. En ese caso hay que definir
+  `TIKTOK_COOKIE` con las cookies de una sesión iniciada (gratis) o `TIKTOK_PROXY_URL` con un proxy
+  HTTP(S) residencial. Probado y descartado: **Tor no sirve** para TikTok (sus salidas reciben la página
+  WAF y la API sigue vacía).
 - **Facebook**: usa el reproductor `video/embed` público de Facebook, que expone `hd_src` y `sd_src`
   (MP4 de fbcdn) sin API de terceros. Funciona con videos y Reels públicos; para contenido con inicio de
   sesión puedes definir `FACEBOOK_COOKIE`.
