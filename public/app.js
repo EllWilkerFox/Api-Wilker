@@ -1086,18 +1086,35 @@ async function init() {
     return;
   }
 
+  // Muestra la app de inmediato para evitar el parpadeo hacia la pantalla de login
+  // mientras el servidor responde (p. ej. durante un deploy/reinicio).
+  showApp();
+  const view = $('#view');
+  if (view) view.innerHTML = '<div class="card"><p>Conectando con el servidor…</p></div>';
+
   loadCatalog();
   loadShop();
-  try {
-    const data = await api('/api/me');
-    state.user = data.user;
-    state.usage = data.usage;
-    applyUser();
-    showApp();
-    go('dashboard');
-  } catch {
-    showAuth();
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const data = await api('/api/me');
+      state.user = data.user;
+      state.usage = data.usage;
+      applyUser();
+      go('dashboard');
+      return;
+    } catch (err) {
+      // Token invalido o sesion vencida: volver al login.
+      if (!state.token) {
+        showAuth();
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
   }
+
+  // No se pudo conectar tras varios intentos.
+  showAuth();
 }
 
 init();
