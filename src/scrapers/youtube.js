@@ -2,6 +2,7 @@
 
 const { fetchJson } = require('../lib/http');
 const savetube = require('./savetube');
+const y2mate = require('./y2mate');
 
 const PIPED_HOSTS = [
   'https://api.piped.private.coffee',
@@ -45,6 +46,7 @@ function buildInfo(videoId, format, data) {
     uploader: data.uploader || null,
     format,
     bitrate: isAudio ? '128 kbps' : null,
+    quality: isAudio ? null : data.quality || '720p',
     source: data.source || 'external-service',
     downloadUrl: data.downloadUrl,
     fileName: `${sanitize(data.title || videoId)}.${format}`,
@@ -64,7 +66,15 @@ async function ytmp3(input) {
     console.warn('[youtube] savetube mp3 failed:', e.message);
   }
 
-  // 2) Servicios externos de respaldo
+  // 2) y2mate.gs (scraper de la web)
+  try {
+    const ym = await y2mate.ytaudio(id);
+    if (ym && ym.downloadUrl) return { ...ym, _externalNote: 'Descargado via y2mate' };
+  } catch (e) {
+    console.warn('[youtube] y2mate mp3 failed:', e.message);
+  }
+
+  // 3) Servicios externos de respaldo
   try {
     const external = await tryExternalDownload('mp3', id);
     if (external) return external;
@@ -73,6 +83,37 @@ async function ytmp3(input) {
   }
 
   throw new Error('No se pudo descargar el audio de YouTube.');
+}
+
+async function ytmp4(input) {
+  const id = extractId(input);
+  if (!id) throw new Error('URL de YouTube invalida.');
+
+  // 1) y2mate.gs (scraper de la web)
+  try {
+    const ym = await y2mate.ytvideo(id);
+    if (ym && ym.downloadUrl) return { ...ym, _externalNote: 'Descargado via y2mate' };
+  } catch (e) {
+    console.warn('[youtube] y2mate mp4 failed:', e.message);
+  }
+
+  // 2) SaveTube (video)
+  try {
+    const st = await savetube.download(id, 'mp4');
+    if (st && st.downloadUrl) return { ...st, _externalNote: 'Descargado via SaveTube' };
+  } catch (e) {
+    console.warn('[youtube] savetube mp4 failed:', e.message);
+  }
+
+  // 3) Servicios externos de respaldo
+  try {
+    const external = await tryExternalDownload('mp4', id);
+    if (external) return external;
+  } catch (e) {
+    console.warn('[youtube] external mp4 download failed:', e.message);
+  }
+
+  throw new Error('No se pudo descargar el video de YouTube.');
 }
 
 async function tryExternalDownload(format, videoId) {
@@ -279,6 +320,7 @@ async function search(query, limit = 20) {
 module.exports = {
   extractId,
   ytmp3,
+  ytmp4,
   search,
   sanitize,
 };

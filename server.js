@@ -672,43 +672,85 @@ app.get(
 );
 
 app.get(
+  '/api/download/ytmp4',
+  ...publicEndpoint('ytmp4', async (req) => {
+    const url = req.query.url || req.query.q || req.query.id;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
+    const info = await youtube.ytmp4(url);
+    let downloadUrl = `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    let sourceLabel = info.source;
+
+    if (info._externalNote && info.downloadUrl) {
+      downloadUrl = info.downloadUrl;
+      sourceLabel = 'external-service';
+    }
+
+    return {
+      title: info.title,
+      videoId: info.videoId,
+      thumbnail: info.thumbnail,
+      duration: info.duration,
+      uploader: info.uploader,
+      format: 'mp4',
+      quality: info.quality || '720p',
+      source: sourceLabel,
+      download_url: downloadUrl,
+      fileName: info.fileName,
+      _externalNote: info._externalNote,
+    };
+  })
+);
+
+async function streamYoutubeFile(req, res, format) {
+  const id = String(req.query.id || req.query.url || '');
+  if (!id) return fail(res, 400, 'Falta el id del video.');
+
+  const isAudio = format === 'mp3';
+  let info;
+  try {
+    info = isAudio ? await youtube.ytmp3(id) : await youtube.ytmp4(id);
+  } catch (err) {
+    const what = isAudio ? 'el audio' : 'el video';
+    return fail(res, 502, `No se pudo obtener ${what}: ` + String(err.message).slice(0, 180));
+  }
+  if (!info || !info.downloadUrl) {
+    return fail(res, 502, 'No se obtuvo URL de descarga.');
+  }
+  const fileName = sanitizeFileName(info.fileName || `${info.title}.${format}`, `video.${format}`);
+
+  try {
+    const { Readable } = require('stream');
+    const fetch = require('undici');
+    const resF = await fetch(info.downloadUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (!resF.ok) {
+      return fail(res, 502, 'La descarga externa fallo (HTTP ' + resF.status + ').');
+    }
+    const contentType = resF.headers.get('content-type') || (isAudio ? 'audio/mpeg' : 'video/mp4');
+    const contentLength = resF.headers.get('content-length');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    const stream = resF.body;
+    if (!stream) return res.end();
+    Readable.fromWeb(stream).pipe(res);
+  } catch (err) {
+    if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180));
+    else res.end();
+  }
+}
+
+app.get(
   '/api/download/ytmp3/file',
   auth.apiAuth,
-  asyncRoute(async (req, res) => {
-    const id = String(req.query.id || req.query.url || '');
-    if (!id) return fail(res, 400, 'Falta el id del video.');
+  asyncRoute((req, res) => streamYoutubeFile(req, res, 'mp3'))
+);
 
-    let info;
-    try {
-      info = await youtube.ytmp3(id);
-    } catch (err) {
-      return fail(res, 502, 'No se pudo obtener el audio: ' + String(err.message).slice(0, 180));
-    }
-    if (!info || !info.downloadUrl) {
-      return fail(res, 502, 'No se obtuvo URL de descarga.');
-    }
-    const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
-
-    try {
-      const fetch = require('undici');
-      const resF = await fetch(info.downloadUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-      });
-      if (!resF.ok) {
-        return fail(res, 502, 'La descarga externa fallo (HTTP ' + resF.status + ').');
-      }
-      const contentType = resF.headers.get('content-type') || 'audio/mpeg';
-      const contentLength = resF.headers.get('content-length');
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-      if (contentLength) res.setHeader('Content-Length', contentLength);
-      const stream = resF.body;
-      if (stream) { stream.pipe(res); } else { res.end(); }
-    } catch (err) {
-      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180));
-      else res.end();
-    }
-  })
+app.get(
+  '/api/download/ytmp4/file',
+  auth.apiAuth,
+  asyncRoute((req, res) => streamYoutubeFile(req, res, 'mp4'))
 );
 
 app.get(

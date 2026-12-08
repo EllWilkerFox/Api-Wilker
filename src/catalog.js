@@ -70,6 +70,16 @@ const ENDPOINTS = [
     quota: true,
   },
   {
+    id: 'ytmp4',
+    category: 'youtube',
+    method: 'GET',
+    path: '/api/download/ytmp4',
+    name: 'YouTube MP4',
+    description: 'Descarga un video de YouTube en MP4 (hasta 720p). Devuelve JSON con un enlace de descarga propio.',
+    params: [{ name: 'url', required: true, description: 'URL o ID del video' }],
+    quota: true,
+  },
+  {
     id: 'ytsearch',
     category: 'youtube',
     method: 'GET',
