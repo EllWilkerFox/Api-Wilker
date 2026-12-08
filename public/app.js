@@ -752,12 +752,22 @@ function renderAdmin() {
         <tbody id="admin-users"><tr><td colspan="7">Cargando…</td></tr></tbody>
       </table>
     </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+      <h2 style="margin:0">Consola de logs de la API</h2>
+      <span class="hint" style="margin-left:auto">Solo el owner puede verla</span>
+      <button class="btn btn-sm btn-ghost" data-act="reload-logs">Actualizar</button>
+      <button class="btn btn-sm btn-danger" data-act="clear-logs">Limpiar</button>
+    </div>
+    <pre id="admin-logs" class="json" style="max-height:360px;overflow:auto;margin:0;white-space:pre-wrap"></pre>
   </div>`;
 }
 
 async function loadAdmin() {
   try {
-    const [stats, users] = await Promise.all([api('/api/admin/stats'), api('/api/admin/users')]);
+    const [stats, users, logs] = await Promise.all([api('/api/admin/stats'), api('/api/admin/users'), api('/api/admin/logs?limit=200')]);
     const s = stats.result;
     const box = $('#admin-stats');
     if (box) {
@@ -768,6 +778,7 @@ async function loadAdmin() {
         <div class="stat"><div class="stat-label">Planes</div><div class="stat-value" style="font-size:16px">${Object.entries(s.byPlan).map(([k, v]) => `${k}:${v}`).join(' · ')}</div><div class="stat-sub">distribución</div></div>`;
     }
     renderAdminUsers(users.result);
+    renderAdminLogs(logs.result);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -818,6 +829,19 @@ function renderAdminUsers(users) {
       </tr>`
     )
     .join('') || '<tr><td colspan="7">Sin usuarios.</td></tr>';
+}
+
+function renderAdminLogs(result) {
+  const node = $('#admin-logs');
+  if (!node) return;
+  const logs = result?.logs || [];
+  if (!logs.length) {
+    node.textContent = 'Sin logs todavía.';
+    return;
+  }
+  node.textContent = logs
+    .map((l) => `${l.time}  ${l.method} ${l.path}  ${l.status}  ${l.ms}ms${l.user ? '  ' + l.user : ''}`)
+    .join('\n');
 }
 
 /* ============================== BINDINGS ============================= */
@@ -903,6 +927,22 @@ $('#view').addEventListener('click', async (event) => {
   }
   if (act === 'reload-users') {
     loadAdmin();
+    return;
+  }
+  if (act === 'reload-logs') {
+    api('/api/admin/logs?limit=200')
+      .then((data) => renderAdminLogs(data.result))
+      .catch((err) => toast(err.message, 'error'));
+    return;
+  }
+  if (act === 'clear-logs') {
+    if (!confirm('¿Limpiar todos los logs?')) return;
+    api('/api/admin/logs?clear=1')
+      .then(() => {
+        renderAdminLogs({ logs: [] });
+        toast('Logs limpiados');
+      })
+      .catch((err) => toast(err.message, 'error'));
     return;
   }
 
@@ -1132,6 +1172,121 @@ player.audio.addEventListener('timeupdate', () => {
 player.audio.addEventListener('ended', () => playTrack(player.index + 1, true));
 player.audio.addEventListener('play', () => setPlaying(true));
 player.audio.addEventListener('pause', () => setPlaying(false));
+
+/* ========================= DESCARGAS DE MUSICA (por usuario) ============== */
+
+let musicSearchResults = [];
+
+function toggleDownloadPanel() {
+  const panel = $('#player-download-panel');
+  if (!panel) return;
+  const open = panel.hasAttribute('hidden');
+  panel.toggleAttribute('hidden', !open);
+  if (open) {
+    loadMusicLibrary();
+    $('#pd-query')?.focus();
+  }
+}
+
+async function searchMusicByName() {
+  const input = $('#pd-query');
+  const q = (input?.value || '').trim();
+  if (!q) return toast('Escribe un nombre', 'error');
+  const results = $('#pd-results');
+  if (results) results.innerHTML = '<p class="hint">Buscando…</p>';
+  try {
+    const res = await fetch(`/api/music/search?q=${encodeURIComponent(q)}&limit=8`);
+    const data = await res.json();
+    musicSearchResults = data.result?.tracks || [];
+    const list = Array.isArray(musicSearchResults) ? musicSearchResults : [];
+    if (!list.length) {
+      if (results) results.innerHTML = '<p class="hint">Sin resultados.</p>';
+      return;
+    }
+    if (results) {
+      results.innerHTML = list
+        .map(
+          (t, i) => `<div class="pd-result">
+            <img src="${esc(t.artwork || '')}" alt="" />
+            <div><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></div>
+            <button class="btn btn-sm btn-primary" data-act="dl-music" data-idx="${i}">Guardar</button>
+          </div>`
+        )
+        .join('');
+    }
+  } catch (err) {
+    if (results) results.innerHTML = `<p class="hint" style="color:var(--danger)">${esc(err.message)}</p>`;
+  }
+}
+
+async function downloadMusicTrack(track) {
+  if (!state.token) return toast('Inicia sesión para guardar música', 'error');
+  try {
+    const data = await api('/api/music/download', { method: 'POST', body: { track } });
+    toast(data.message || 'Guardado');
+    loadMusicLibrary();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function loadMusicLibrary() {
+  const node = $('#pd-library');
+  if (!node) return;
+  if (!state.token) {
+    node.innerHTML = '<p class="hint">Inicia sesión para ver tus descargas.</p>';
+    return;
+  }
+  node.innerHTML = '<p class="hint">Cargando…</p>';
+  try {
+    const data = await api('/api/music/library');
+    const tracks = data.result?.tracks || [];
+    if (!tracks.length) {
+      node.innerHTML = '<p class="hint">Aún no has guardado canciones.</p>';
+      return;
+    }
+    node.innerHTML = tracks
+      .map(
+        (t) => `<div class="pd-lib-item">
+          <img src="${esc(t.artwork || '')}" alt="" />
+          <div><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></div>
+          <button class="btn btn-sm btn-danger" data-act="del-music" data-id="${esc(t.id)}">✕</button>
+        </div>`
+      )
+      .join('');
+  } catch (err) {
+    node.innerHTML = `<p class="hint" style="color:var(--danger)">${esc(err.message)}</p>`;
+  }
+}
+
+async function deleteMusicTrack(id) {
+  if (!confirm('¿Eliminar esta canción de tus descargas?')) return;
+  try {
+    await api(`/api/music/library/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('Eliminada');
+    loadMusicLibrary();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+/* ---------- eventos del panel de descarga de musica ---------- */
+$('#player-download')?.addEventListener('click', toggleDownloadPanel);
+$('#pd-search')?.addEventListener('click', searchMusicByName);
+$('#pd-query')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') searchMusicByName(); });
+$('#pd-reload')?.addEventListener('click', loadMusicLibrary);
+
+$('#player-download-panel')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'dl-music') {
+    const idx = Number(btn.dataset.idx);
+    const track = musicSearchResults[idx];
+    if (track) downloadMusicTrack(track);
+  }
+  if (act === 'del-music') deleteMusicTrack(btn.dataset.id);
+});
 
 /* ================================= INIT ============================== */
 

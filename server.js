@@ -23,6 +23,14 @@ const brat = require('./src/brat');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+/* ------------------------ buffer de logs de la API ------------------------ */
+const API_LOGS = [];
+const MAX_API_LOGS = 1000;
+function pushApiLog(entry) {
+  API_LOGS.push(entry);
+  if (API_LOGS.length > MAX_API_LOGS) API_LOGS.shift();
+}
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const AVATAR_DIR = path.join(PUBLIC_DIR, 'avatars');
 fs.mkdirSync(AVATAR_DIR, { recursive: true });
@@ -31,6 +39,24 @@ app.disable('x-powered-by');
 app.set('trust proxy', true);
 app.use(express.json({ limit: '4mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) {
+    const started = Date.now();
+    res.on('finish', () => {
+      pushApiLog({
+        time: new Date().toISOString(),
+        method: req.method,
+        path: req.originalUrl,
+        status: res.statusCode,
+        ms: Date.now() - started,
+        ip: req.ip,
+        user: req.user?.email || null,
+      });
+    });
+  }
+  next();
+});
+
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-api-key, authorization, x-session-token');
@@ -526,6 +552,60 @@ app.delete(
     if (req.user.id === user.id) return fail(res, 400, 'No puedes eliminar tu propia cuenta.');
     store.deleteUser(user.id);
     ok(res, { deleted: user.id }, { message: 'Cuenta eliminada.' });
+  })
+);
+
+/* --------------------------- logs de la API (admin) ----------------------- */
+
+app.get(
+  '/api/admin/logs',
+  auth.requireAdmin,
+  asyncRoute(async (req, res) => {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), MAX_API_LOGS);
+    if (req.query.clear === '1') {
+      API_LOGS.length = 0;
+      return ok(res, { cleared: true, total: 0, logs: [] }, { message: 'Logs limpiados.' });
+    }
+    const logs = API_LOGS.slice(-limit).reverse();
+    ok(res, { total: API_LOGS.length, logs });
+  })
+);
+
+/* --------------------------- musica por usuario --------------------------- */
+
+app.get(
+  '/api/music/library',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    ok(res, { tracks: store.getUserMusic(req.user.id) });
+  })
+);
+
+app.post(
+  '/api/music/download',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const { q, track } = req.body || {};
+    let chosen = track;
+    if (!chosen && q) {
+      const results = await music.search(String(q), 5);
+      if (!results || !results.length) throw Object.assign(new Error('No se encontraron canciones con ese nombre.'), { status: 404 });
+      chosen = results[0];
+    }
+    if (!chosen || !chosen.id) throw Object.assign(new Error('Falta la cancion a guardar.'), { status: 400 });
+    const saved = store.addUserMusic(req.user.id, chosen);
+    if (!saved) throw Object.assign(new Error('No se pudo guardar la cancion.'), { status: 500 });
+    ok(res, { track: saved, message: 'Cancion guardada en tus descargas.' });
+  })
+);
+
+app.delete(
+  '/api/music/library/:id',
+  auth.requireSession,
+  asyncRoute(async (req, res) => {
+    const removed = store.removeUserMusic(req.user.id, req.params.id);
+    if (!removed) return fail(res, 404, 'Esa cancion no esta en tus descargas.');
+    ok(res, { deleted: req.params.id, message: 'Cancion eliminada de tus descargas.' });
   })
 );
 

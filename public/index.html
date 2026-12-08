@@ -139,10 +139,22 @@
       </div>
       <button class="icon-btn" id="player-toggle" title="Reproducir">▶</button>
       <button class="icon-btn" id="player-next" title="Siguiente">⏭</button>
+      <button class="icon-btn" id="player-download" title="Descargar por nombre">⬇</button>
       <button class="icon-btn" id="player-expand" title="Lista">☰</button>
     </div>
     <div class="player-progress"><div id="progress-bar"></div></div>
     <div class="player-list" id="player-list"></div>
+    <div class="player-download" id="player-download-panel" hidden>
+      <div class="pd-row">
+        <input id="pd-query" type="text" placeholder="Buscar y descargar por nombre…" />
+        <button class="btn btn-sm btn-primary" id="pd-search">Buscar</button>
+      </div>
+      <div id="pd-results" class="pd-results"></div>
+      <div class="pd-library">
+        <div class="pd-lib-head">Mis descargas <button class="btn btn-sm btn-ghost" id="pd-reload">↻</button></div>
+        <div id="pd-library" class="pd-library-list"></div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>

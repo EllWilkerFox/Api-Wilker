@@ -126,6 +126,7 @@ function baseUser(data) {
     apiKeyChanges: 0,
     avatar: null,
     bio: '',
+    music: [],
     banned: false,
     totalRequests: 0,
     usage: { day: '', counts: {} },
@@ -313,6 +314,49 @@ function usingCloud() {
   return cloudEnabled;
 }
 
+/* --------------------------- musica por usuario --------------------------- */
+
+function userMusic(user) {
+  if (!user) return [];
+  if (!Array.isArray(user.music)) user.music = [];
+  return user.music;
+}
+
+function getUserMusic(userId) {
+  const user = findUserById(userId);
+  return user ? [...userMusic(user)] : [];
+}
+
+function addUserMusic(userId, track) {
+  const user = findUserById(userId);
+  if (!user || !track || !track.id) return null;
+  const list = userMusic(user);
+  const existing = list.find((t) => t.id === track.id);
+  if (existing) return existing;
+  const entry = {
+    id: track.id,
+    title: track.title || 'Sin titulo',
+    artist: track.artist || 'Desconocido',
+    artwork: track.artwork || null,
+    stream: track.stream || null,
+    savedAt: new Date().toISOString(),
+  };
+  list.unshift(entry);
+  save();
+  return entry;
+}
+
+function removeUserMusic(userId, trackId) {
+  const user = findUserById(userId);
+  if (!user) return false;
+  const list = userMusic(user);
+  const idx = list.findIndex((t) => t.id === trackId);
+  if (idx === -1) return false;
+  list.splice(idx, 1);
+  save();
+  return true;
+}
+
 /** Estado de la base de datos sin exponer credenciales. */
 function diagnostics() {
   return {
@@ -447,6 +491,9 @@ module.exports = {
   close,
   usingCloud,
   diagnostics,
+  getUserMusic,
+  addUserMusic,
+  removeUserMusic,
   load,
   save,
   getDb,
