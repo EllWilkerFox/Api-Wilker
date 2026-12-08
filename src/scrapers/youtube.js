@@ -2,6 +2,7 @@
 
 const { fetchJson } = require('../lib/http');
 const savetube = require('./savetube');
+const gendownload = require('./gendownload');
 const y2mate = require('./y2mate');
 
 const PIPED_HOSTS = [
@@ -36,6 +37,18 @@ function sanitize(name) {
     .slice(0, 80) || 'audio';
 }
 
+// Errores del propio YouTube/SaveTube en los que ningun motor podra convertir
+// el video (directos, estrenos en proceso, privados, eliminados...).
+const PERMANENT_ERROR =
+  /processing this video|video unavailable|not available|private video|members-only|removed by the uploader|does not exist|could not fetch this link/i;
+
+function permanentError(err) {
+  if (!PERMANENT_ERROR.test(String(err?.message || ''))) return null;
+  return new Error(
+    'No se puede descargar este video: YouTube aun lo esta procesando (o es un directo/privado). Intenta con otro enlace.'
+  );
+}
+
 function buildInfo(videoId, format, data) {
   const isAudio = format === 'mp3';
   return {
@@ -64,9 +77,21 @@ async function ytmp3(input) {
     if (st && st.downloadUrl) return { ...st, _externalNote: 'Descargado via SaveTube' };
   } catch (e) {
     console.warn('[youtube] savetube mp3 failed:', e.message);
+    const fatal = permanentError(e);
+    if (fatal) throw fatal;
   }
 
-  // 2) y2mate.gs (scraper de la web)
+  // 2) GenDownload (convierte en sus servidores)
+  try {
+    const gd = await gendownload.download(id, 'mp3');
+    if (gd && gd.downloadUrl) return { ...gd, _externalNote: 'Descargado via GenDownload' };
+  } catch (e) {
+    console.warn('[youtube] gendownload mp3 failed:', e.message);
+    const fatal = permanentError(e);
+    if (fatal) throw fatal;
+  }
+
+  // 3) y2mate.gs (scraper de la web)
   try {
     const ym = await y2mate.ytaudio(id);
     if (ym && ym.downloadUrl) return { ...ym, _externalNote: 'Descargado via y2mate' };
@@ -95,9 +120,21 @@ async function ytmp4(input, quality) {
     if (st && st.downloadUrl) return { ...st, _externalNote: 'Descargado via SaveTube' };
   } catch (e) {
     console.warn('[youtube] savetube mp4 failed:', e.message);
+    const fatal = permanentError(e);
+    if (fatal) throw fatal;
   }
 
-  // 2) y2mate.gs (scraper de la web, 720p)
+  // 2) GenDownload (convierte en sus servidores)
+  try {
+    const gd = await gendownload.download(id, 'mp4', quality);
+    if (gd && gd.downloadUrl) return { ...gd, _externalNote: 'Descargado via GenDownload' };
+  } catch (e) {
+    console.warn('[youtube] gendownload mp4 failed:', e.message);
+    const fatal = permanentError(e);
+    if (fatal) throw fatal;
+  }
+
+  // 3) y2mate.gs (scraper de la web, 720p)
   try {
     const ym = await y2mate.ytvideo(id);
     if (ym && ym.downloadUrl) return { ...ym, _externalNote: 'Descargado via y2mate' };

@@ -94,6 +94,13 @@ async function getCdnList(timeout = 15000, attempts = 4) {
 const VIDEO_QUALITIES = ['144', '240', '360', '480', '720', '1080', '1440', '2160'];
 const AUDIO_QUALITIES = ['128'];
 
+/** Errores en los que reintentar con otro CDN no sirve. */
+function isPermanent(message) {
+  return /processing this video|not available|private video|video unavailable|removed|does not exist|invalid url/i.test(
+    String(message || '')
+  );
+}
+
 /** Devuelve los formatos disponibles del video (info autorizada de SaveTube). */
 async function getInfo(input) {
   const id = extractId(input);
@@ -205,6 +212,7 @@ async function download(input, format = 'mp3', quality) {
       };
     } catch (e) {
       lastError = e;
+      if (isPermanent(e.message)) break;
     }
   }
   throw new Error(`SaveTube fallo en todos los CDN: ${lastError?.message || 'desconocido'}`);

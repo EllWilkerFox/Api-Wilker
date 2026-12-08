@@ -212,7 +212,9 @@ para bots/revendedores.
 
 - **YouTube**: scraper propio sobre la API de SaveTube (`src/scrapers/savetube.js`), que hace la conversión
   en su infraestructura y por eso funciona desde IPs de datacenter como Render; no usa `yt-dlp` ni ffmpeg.
-  Cadena de respaldo: SaveTube → y2mate.gs → servicio externo (`EXTERNAL_DOWNLOAD_API_KEY`). La búsqueda
+  Cadena de respaldo: SaveTube → GenDownload (`src/scrapers/gendownload.js`, API pública sin clave que
+  convierte en sus servidores y cubre los videos que SaveTube no puede procesar) → y2mate.gs → servicio
+  externo (`EXTERNAL_DOWNLOAD_API_KEY`). La búsqueda
   usa instancias Piped. `ytinfo` devuelve solo las calidades que el video tiene realmente y, si se pide una
   que no existe, `quality` en la respuesta indica la que se entrego. Si todo falla, el endpoint responde
   con el error y **no descuenta cuota**.
