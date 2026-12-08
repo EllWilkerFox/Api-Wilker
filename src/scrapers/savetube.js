@@ -91,17 +91,70 @@ async function getCdnList(timeout = 15000, attempts = 4) {
   return list;
 }
 
+const VIDEO_QUALITIES = ['144', '240', '360', '480', '720', '1080', '1440', '2160'];
+const AUDIO_QUALITIES = ['128'];
+
+/** Devuelve los formatos disponibles del video (info autorizada de SaveTube). */
+async function getInfo(input) {
+  const id = extractId(input);
+  if (!id) throw new Error('URL de YouTube invalida.');
+
+  const cdns = await getCdnList();
+  let lastError = null;
+  for (const cdn of cdns) {
+    try {
+      const infoRes = await postJson(`https://${cdn}/v2/info`, {
+        url: `https://www.youtube.com/watch?v=${id}`,
+      });
+      if (!infoRes?.data) throw new Error(infoRes?.message || 'sin info');
+      const dec = decrypt(infoRes.data);
+
+      const heights = [...new Set((dec.video_formats || []).map((v) => Number(v.height)).filter(Boolean))]
+        .sort((a, b) => a - b);
+      const video = (heights.length ? heights : VIDEO_QUALITIES.map(Number)).map((h) => ({
+        quality: `${h}p`,
+        height: h,
+        ext: 'mp4',
+        label: `MP4 ${h}p`,
+      }));
+      const audio = AUDIO_QUALITIES.map((q) => ({
+        quality: q,
+        ext: 'mp3',
+        bitrate: `${q} kbps`,
+        label: `MP3 ${q} kbps`,
+      }));
+
+      return {
+        videoId: id,
+        title: dec.title || `Video ${id}`,
+        thumbnail: dec.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        duration: dec.duration ?? null,
+        durationLabel: dec.durationLabel || null,
+        uploader: dec.channel || dec.uploader || null,
+        audio,
+        video,
+      };
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw new Error(`SaveTube info fallo: ${lastError?.message || 'desconocido'}`);
+}
+
 /**
  * Descarga via SaveTube.
  * @param {string} input URL o id de YouTube
  * @param {'mp3'|'mp4'} format
+ * @param {string} [quality] altura del video (144..2160) o bitrate de audio (128)
  */
-async function download(input, format = 'mp3') {
+async function download(input, format = 'mp3', quality) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
 
   const isAudio = format === 'mp3';
-  const quality = isAudio ? '128' : '720';
+  const q = isAudio
+    ? AUDIO_QUALITIES.includes(String(quality)) ? String(quality) : '128'
+    : VIDEO_QUALITIES.includes(String(quality)) ? String(quality) : '720';
 
   const cdns = await getCdnList();
   let lastError = null;
@@ -115,10 +168,22 @@ async function download(input, format = 'mp3') {
       const dec = decrypt(infoRes.data);
       if (!dec?.key) throw new Error('sin key de descarga');
 
+      // Ajusta la calidad pedida a las alturas que el video tiene de verdad.
+      let actual = q;
+      if (!isAudio) {
+        const heights = [...new Set((dec.video_formats || []).map((v) => Number(v.height)).filter(Boolean))].sort(
+          (a, b) => a - b
+        );
+        if (heights.length && !heights.includes(Number(q))) {
+          const lower = heights.filter((h) => h <= Number(q));
+          actual = String(lower.length ? lower[lower.length - 1] : heights[0]);
+        }
+      }
+
       const dlRes = await postJson(`https://${cdn}/download`, {
         id: dec.id || id,
         downloadType: isAudio ? 'audio' : 'video',
-        quality,
+        quality: actual,
         key: dec.key,
       });
 
@@ -132,8 +197,8 @@ async function download(input, format = 'mp3') {
         duration: dec.duration ?? null,
         uploader: dec.channel || dec.uploader || null,
         format,
-        bitrate: isAudio ? '128 kbps' : null,
-        quality: isAudio ? null : '720p',
+        bitrate: isAudio ? `${q} kbps` : null,
+        quality: isAudio ? null : `${actual}p`,
         source: 'savetube',
         downloadUrl,
         fileName: `${(dec.title || id).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120)}.${format}`,
@@ -147,4 +212,12 @@ async function download(input, format = 'mp3') {
 
 const ytmp3 = (input) => download(input, 'mp3');
 
-module.exports = { download, ytmp3, extractId, decrypt };
+module.exports = {
+  download,
+  ytmp3,
+  getInfo,
+  extractId,
+  decrypt,
+  VIDEO_QUALITIES,
+  AUDIO_QUALITIES,
+};

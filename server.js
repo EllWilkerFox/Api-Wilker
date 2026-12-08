@@ -645,6 +645,7 @@ app.get(
   ...publicEndpoint('ytmp3', async (req) => {
     const url = req.query.url || req.query.q || req.query.id;
     if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
+    if (!youtube.extractId(url)) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
     const info = await youtube.ytmp3(url);
     let downloadUrl = `${linkBase()}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
     let sourceLabel = info.source;
@@ -672,12 +673,60 @@ app.get(
 );
 
 app.get(
+  '/api/download/youtube/info',
+  ...publicEndpoint(
+    'ytinfo',
+    async (req) => {
+      const url = req.query.url || req.query.q || req.query.id;
+      if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
+      if (!youtube.extractId(url)) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
+      const data = await youtube.info(url);
+      const key = encodeURIComponent(req.user.apiKey);
+      const base = linkBase();
+      const target = encodeURIComponent(data.videoId);
+
+      return {
+        title: data.title,
+        videoId: data.videoId,
+        thumbnail: data.thumbnail,
+        duration: data.duration,
+        durationLabel: data.durationLabel,
+        uploader: data.uploader,
+        source: data.source,
+        formats: [
+          ...data.audio.map((f) => ({
+            type: 'audio',
+            format: 'mp3',
+            quality: f.bitrate,
+            ext: f.ext,
+            label: f.label,
+            download_url: `${base}/api/download/ytmp3?url=${target}&apikey=${key}`,
+          })),
+          ...data.video.map((f) => ({
+            type: 'video',
+            format: 'mp4',
+            quality: f.quality,
+            height: f.height,
+            ext: f.ext,
+            label: f.label,
+            download_url: `${base}/api/download/ytmp4?url=${target}&quality=${f.height}&apikey=${key}`,
+          })),
+        ],
+      };
+    },
+    { counts: false }
+  )
+);
+
+app.get(
   '/api/download/ytmp4',
   ...publicEndpoint('ytmp4', async (req) => {
     const url = req.query.url || req.query.q || req.query.id;
     if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
-    const info = await youtube.ytmp4(url);
-    let downloadUrl = `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    if (!youtube.extractId(url)) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
+    const quality = req.query.quality ? String(req.query.quality).replace(/p$/i, '') : undefined;
+    const info = await youtube.ytmp4(url, quality);
+    let downloadUrl = `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&quality=${encodeURIComponent(info.quality || '720p')}&apikey=${encodeURIComponent(req.user.apiKey)}`;
     let sourceLabel = info.source;
 
     if (info._externalNote && info.downloadUrl) {
@@ -706,9 +755,10 @@ async function streamYoutubeFile(req, res, format) {
   if (!id) return fail(res, 400, 'Falta el id del video.');
 
   const isAudio = format === 'mp3';
+  const quality = req.query.quality ? String(req.query.quality).replace(/p$/i, '') : undefined;
   let info;
   try {
-    info = isAudio ? await youtube.ytmp3(id) : await youtube.ytmp4(id);
+    info = isAudio ? await youtube.ytmp3(id) : await youtube.ytmp4(id, quality);
   } catch (err) {
     const what = isAudio ? 'el audio' : 'el video';
     return fail(res, 502, `No se pudo obtener ${what}: ` + String(err.message).slice(0, 180));
@@ -720,7 +770,7 @@ async function streamYoutubeFile(req, res, format) {
 
   try {
     const { Readable } = require('stream');
-    const fetch = require('undici');
+    const { fetch } = require('undici');
     const resF = await fetch(info.downloadUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
     });

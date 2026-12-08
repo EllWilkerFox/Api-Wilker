@@ -85,24 +85,24 @@ async function ytmp3(input) {
   throw new Error('No se pudo descargar el audio de YouTube.');
 }
 
-async function ytmp4(input) {
+async function ytmp4(input, quality) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
 
-  // 1) y2mate.gs (scraper de la web)
+  // 1) SaveTube (video) con la calidad pedida
+  try {
+    const st = await savetube.download(id, 'mp4', quality);
+    if (st && st.downloadUrl) return { ...st, _externalNote: 'Descargado via SaveTube' };
+  } catch (e) {
+    console.warn('[youtube] savetube mp4 failed:', e.message);
+  }
+
+  // 2) y2mate.gs (scraper de la web, 720p)
   try {
     const ym = await y2mate.ytvideo(id);
     if (ym && ym.downloadUrl) return { ...ym, _externalNote: 'Descargado via y2mate' };
   } catch (e) {
     console.warn('[youtube] y2mate mp4 failed:', e.message);
-  }
-
-  // 2) SaveTube (video)
-  try {
-    const st = await savetube.download(id, 'mp4');
-    if (st && st.downloadUrl) return { ...st, _externalNote: 'Descargado via SaveTube' };
-  } catch (e) {
-    console.warn('[youtube] savetube mp4 failed:', e.message);
   }
 
   // 3) Servicios externos de respaldo
@@ -285,6 +285,45 @@ async function tryKeep2shareOrSimilar(videoId, format) {
   return null;
 }
 
+/**
+ * Analiza un enlace de YouTube y devuelve la informacion del video y los
+ * formatos de audio/video disponibles, con la calidad soportada.
+ */
+async function info(input) {
+  const id = extractId(input);
+  if (!id) throw new Error('URL de YouTube invalida.');
+
+  try {
+    const data = await savetube.getInfo(id);
+    return { ...data, source: 'savetube' };
+  } catch (e) {
+    console.warn('[youtube] savetube info failed:', e.message);
+  }
+
+  // Respaldo: metadatos desde Piped (solo info, sin enlaces de descarga).
+  for (const host of PIPED_HOSTS) {
+    try {
+      const data = await fetchJson(`${host}/streams/${id}`, { timeout: 15000 });
+      if (!data || !data.title) continue;
+      return {
+        videoId: id,
+        title: data.title || `Video ${id}`,
+        thumbnail: data.thumbnailUrl || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        duration: data.duration ?? null,
+        durationLabel: null,
+        uploader: data.uploader || null,
+        audio: savetube.AUDIO_QUALITIES.map((q) => ({ quality: q, ext: 'mp3', bitrate: `${q} kbps`, label: `MP3 ${q} kbps` })),
+        video: savetube.VIDEO_QUALITIES.map((h) => ({ quality: `${h}p`, height: Number(h), ext: 'mp4', label: `MP4 ${h}p` })),
+        source: 'piped',
+      };
+    } catch {
+      // siguiente host
+    }
+  }
+
+  throw new Error('No se pudo obtener la informacion del video de YouTube.');
+}
+
 async function search(query, limit = 20) {
   if (!query) throw new Error('Falta el parametro q.');
   const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
@@ -321,6 +360,7 @@ module.exports = {
   extractId,
   ytmp3,
   ytmp4,
+  info,
   search,
   sanitize,
 };

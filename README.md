@@ -139,8 +139,9 @@ Respuesta estándar:
 
 | Categoría | Endpoint | Descripción |
 |-----------|----------|-------------|
-| YouTube | `GET /api/download/ytmp3?url=` | Audio **MP3 192 kbps** (ffmpeg). Devuelve `download_url` propio |
-| YouTube | `GET /api/download/ytmp4?url=` | Video **MP4** con audio |
+| YouTube | `GET /api/download/youtube/info?url=` | Metadatos del video y **formatos disponibles** (audio y video), cada uno con su enlace de descarga |
+| YouTube | `GET /api/download/ytmp3?url=` | Audio **MP3** (128 kbps). Devuelve `download_url` |
+| YouTube | `GET /api/download/ytmp4?url=&quality=` | Video **MP4** con audio, de 144p a 2160p (por defecto 720p) |
 | TikTok | `GET /api/download/tiktok?url=` | Scraper directo de tiktok.com: sin marca de agua, HD, audio y fotos de carrusel |
 | TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda directa en TikTok (firmada; requiere IP residencial/proxy o cookie si TikTok bloquea) |
 | Facebook | `GET /api/download/facebook?url=` | Video público de Facebook o Reel en MP4, con enlace HD y SD |
@@ -160,6 +161,8 @@ Ejemplos:
 ```bash
 # MP3
 curl -s "http://localhost:3000/api/download/ytmp3?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ&apikey=TU_KEY"
+curl -s "http://localhost:3000/api/download/youtube/info?url=https://youtu.be/dQw4w9WgXcQ&apikey=TU_KEY"
+curl -s "http://localhost:3000/api/download/ytmp4?url=https://youtu.be/dQw4w9WgXcQ&quality=1080&apikey=TU_KEY"
 
 # TikTok sin marca de agua
 curl -s "http://localhost:3000/api/download/tiktok?url=https://www.tiktok.com/@scout2015/video/6718335390845095173&apikey=TU_KEY"
@@ -207,8 +210,12 @@ para bots/revendedores.
 
 ## 7. Notas técnicas y límites reales
 
-- **YouTube**: usa `@distube/ytdl-core` y respaldo en instancias Piped (necesario cuando YouTube marca
-  la IP del servidor como bot). Si ambos fallan, el endpoint responde con el error y **no descuenta cuota**.
+- **YouTube**: scraper propio sobre la API de SaveTube (`src/scrapers/savetube.js`), que hace la conversión
+  en su infraestructura y por eso funciona desde IPs de datacenter como Render; no usa `yt-dlp` ni ffmpeg.
+  Cadena de respaldo: SaveTube → y2mate.gs → servicio externo (`EXTERNAL_DOWNLOAD_API_KEY`). La búsqueda
+  usa instancias Piped. `ytinfo` devuelve solo las calidades que el video tiene realmente y, si se pide una
+  que no existe, `quality` en la respuesta indica la que se entrego. Si todo falla, el endpoint responde
+  con el error y **no descuenta cuota**.
 - **TikTok**: scraper directo de `tiktok.com`, sin tikwm ni proveedores externos. La descarga lee el HTML
   público del video. La búsqueda usa el endpoint web firmado (X-Dynosaur/X-Gnarly/X-Bogus). Si TikTok
   devuelve una respuesta vacía desde una IP de datacenter, define `TIKTOK_PROXY_URL` con un proxy
