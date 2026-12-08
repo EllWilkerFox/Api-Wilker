@@ -58,12 +58,26 @@ function absorbCookies(jar, res) {
   }
 }
 
-function seedCookies(jar) {
-  const raw = process.env.TIKTOK_COOKIE || '';
-  for (const part of raw.split(';')) {
+// Acepta el header copiado del navegador, incluso con prefijo "Cookie:", saltos de
+// linea, tabulaciones o comillas. Devuelve pares listos para usar.
+function cookiePairs(raw) {
+  const text = String(raw || '')
+    .replace(/\r?\n/g, ';')
+    .replace(/^\s*cookie\s*:/i, ';')
+    .replace(/[\t"]/g, '');
+  const pairs = [];
+  for (const part of text.split(';')) {
     const index = part.indexOf('=');
-    if (index > 0) jar[part.slice(0, index).trim()] = part.slice(index + 1).trim();
+    if (index <= 0) continue;
+    const name = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    if (name && value) pairs.push([name, value]);
   }
+  return pairs;
+}
+
+function seedCookies(jar) {
+  for (const [name, value] of cookiePairs(process.env.TIKTOK_COOKIE)) jar[name] = value;
 }
 
 function cookieHeader(jar) {
@@ -303,7 +317,9 @@ async function downloadFromHtml(url) {
     headers: browserHeaders({
       accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       referer: `${ORIGIN}/`,
-      ...(process.env.TIKTOK_COOKIE ? { cookie: process.env.TIKTOK_COOKIE } : {}),
+      ...(process.env.TIKTOK_COOKIE
+        ? { cookie: cookiePairs(process.env.TIKTOK_COOKIE).map(([k, v]) => `${k}=${v}`).join('; ') }
+        : {}),
     }),
     redirect: 'follow',
   });
