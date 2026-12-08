@@ -1,5 +1,17 @@
 'use strict';
 
+const { fetchJson } = require('../lib/http');
+
+const PIPED_HOSTS = [
+  'https://api.piped.private.coffee',
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.astartes.nl',
+  'https://pipedapi.drgns.space',
+  'https://pipedapi.leptons.xyz',
+  'https://piped-api.lunar.icu',
+  'https://pipedapi.nosebs.ru',
+];
+
 let ffmpegPath = null;
 try {
   ffmpegPath = require('ffmpeg-static');
@@ -107,29 +119,33 @@ async function ytmp4(input) {
 async function search(query, limit = 20) {
   if (!query) throw new Error('Falta el parametro q.');
   const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
-  const opts = {
-    ...baseOpts(),
-    print: '%(id)s\t%(title)s\t%(duration)s\t%(uploader)s',
-    flatPlaylist: true,
-  };
-  const out = await exec(`ytsearch${lim}:${query}`, opts);
-  const lines = String(out.stdout || '').trim().split('\n').filter(Boolean);
-  const list = lines
-    .map((line) => {
-      const [id, title, duration, uploader] = line.split('\t');
-      if (!id || String(id).length !== 11) return null;
-      return {
-        videoId: id,
-        title: title && title !== 'NA' ? title : '',
-        thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-        duration: Number(duration) || null,
-        uploader: uploader && uploader !== 'NA' ? uploader : null,
-        url: `https://www.youtube.com/watch?v=${id}`,
-      };
-    })
-    .filter(Boolean);
-  if (!list.length) throw new Error('No se pudo buscar en YouTube.');
-  return list;
+  let lastError = null;
+  for (const host of PIPED_HOSTS) {
+    try {
+      const data = await fetchJson(`${host}/search?q=${encodeURIComponent(query)}&filter=videos`, { timeout: 15000 });
+      const items = data?.items || data?.results || [];
+      const list = items
+        .map((it) => {
+          const id = it.url ? String(it.url).match(/v=([A-Za-z0-9_-]{11})/)?.[1] || String(it.url).split('/').pop() : it.id;
+          if (!id || String(id).length !== 11) return null;
+          return {
+            videoId: id,
+            title: it.title || '',
+            thumbnail: it.thumbnail || (it.thumbnails && it.thumbnails[0]?.url) || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+            duration: it.duration || null,
+            uploader: it.uploaderName || it.uploader || null,
+            views: it.views ?? null,
+            url: `https://www.youtube.com/watch?v=${id}`,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, lim);
+      if (list.length) return list;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('No se pudo buscar en YouTube.');
 }
 
 async function downloadMp3(id, filePath) {
