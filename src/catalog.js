@@ -49,13 +49,6 @@ const CATEGORIES = [
     description: 'Descarga la pista y su portada (fuente libre emparejada).',
   },
   {
-    id: 'music',
-    name: 'Musica / Reggaeton',
-    emoji: '\u{1F3B6}',
-    color: '#b26bff',
-    description: 'Catalogo libre de musica (reggaeton, rap) usado por el reproductor flotante.',
-  },
-  {
     id: 'system',
     name: 'Sistema',
     emoji: '\u2699\uFE0F',
@@ -198,26 +191,8 @@ const ENDPOINTS = [
     quota: true,
   },
   /* --------------------------------- Musica ----------------------------- */
-  {
-    id: 'musiclibrary',
-    category: 'music',
-    method: 'GET',
-    path: '/api/music/library',
-    name: 'Mis descargas de musica',
-    description: 'Lista las canciones guardadas por el usuario autenticado (solo las suyas).',
-    params: [],
-    quota: false,
-  },
-  {
-    id: 'musicdownload',
-    category: 'music',
-    method: 'POST',
-    path: '/api/music/download',
-    name: 'Guardar cancion',
-    description: 'Guarda una cancion en la biblioteca del usuario autenticado (por nombre o por track).',
-    params: [{ name: 'q', required: false, description: 'Nombre a buscar (guarda el primer resultado)' }],
-    quota: false,
-  },
+  /* Los endpoints de biblioteca/descarga de musica son internos del panel
+     (reproductor flotante) y no se listan en el catalogo publico. */
   /* -------------------------------- Sistema ----------------------------- */
   {
     id: 'health',
