@@ -73,7 +73,7 @@ const ENDPOINTS = [
     path: '/api/download/ytmp3',
     name: 'YouTube MP3',
     description: 'Convierte un video de YouTube a MP3 (192 kbps). Devuelve JSON con un enlace de descarga propio.',
-    params: [{ name: 'url', required: true, example: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', description: 'URL o ID del video' }],
+    params: [{ name: 'url', required: true, description: 'URL o ID del video' }],
     quota: true,
   },
   {
@@ -83,8 +83,18 @@ const ENDPOINTS = [
     path: '/api/download/ytmp4',
     name: 'YouTube MP4',
     description: 'Devuelve el video de YouTube en MP4 con audio, en la mejor calidad progresiva disponible.',
-    params: [{ name: 'url', required: true, example: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', description: 'URL o ID del video' }],
+    params: [{ name: 'url', required: true, description: 'URL o ID del video' }],
     quota: true,
+  },
+  {
+    id: 'ytsearch',
+    category: 'youtube',
+    method: 'GET',
+    path: '/api/search/youtube',
+    name: 'YouTube Search',
+    description: 'Busca videos de YouTube por palabra clave.',
+    params: [{ name: 'q', required: true, description: 'Texto a buscar' }],
+    quota: false,
   },
   /* -------------------------------- TikTok ------------------------------ */
   {
@@ -94,7 +104,7 @@ const ENDPOINTS = [
     path: '/api/download/tiktok',
     name: 'TikTok Download',
     description: 'Video sin marca de agua, HD, audio MP3 y fotos de carrusel.',
-    params: [{ name: 'url', required: true, example: 'https://www.tiktok.com/@scout2015/video/6718335390845095173', description: 'URL del video' }],
+    params: [{ name: 'url', required: true, description: 'URL del video' }],
     quota: true,
   },
   {
@@ -105,8 +115,8 @@ const ENDPOINTS = [
     name: 'TikTok Search',
     description: 'Busca videos de TikTok por palabra clave.',
     params: [
-      { name: 'q', required: true, example: 'reggaeton', description: 'Texto a buscar' },
-      { name: 'count', required: false, example: '12', description: 'Cantidad de resultados (1-30)' },
+      { name: 'q', required: true, description: 'Texto a buscar' },
+      { name: 'count', required: false, description: 'Cantidad de resultados (1-30)' },
     ],
     quota: true,
   },
@@ -118,7 +128,7 @@ const ENDPOINTS = [
     path: '/api/download/facebook',
     name: 'Facebook Download',
     description: 'Video publico en MP4, con enlace HD y SD.',
-    params: [{ name: 'url', required: true, example: 'https://www.facebook.com/watch/?v=10153231379946729', description: 'URL del video o reel' }],
+    params: [{ name: 'url', required: true, description: 'URL del video o reel' }],
     quota: true,
   },
   /* ------------------------------- Pinterest ---------------------------- */
@@ -129,7 +139,7 @@ const ENDPOINTS = [
     path: '/api/download/pinterest',
     name: 'Pinterest Download',
     description: 'Imagen original o video MP4 de un pin.',
-    params: [{ name: 'url', required: true, example: 'https://www.pinterest.com/pin/99360735500167749/', description: 'URL del pin' }],
+    params: [{ name: 'url', required: true, description: 'URL del pin' }],
     quota: true,
   },
   {
@@ -140,8 +150,8 @@ const ENDPOINTS = [
     name: 'Pinterest Search',
     description: 'Busca pins por palabra clave (imagenes y videos).',
     params: [
-      { name: 'q', required: true, example: 'reggaeton aesthetic', description: 'Texto a buscar' },
-      { name: 'count', required: false, example: '20', description: 'Cantidad de resultados (1-50)' },
+      { name: 'q', required: true, description: 'Texto a buscar' },
+      { name: 'count', required: false, description: 'Cantidad de resultados (1-50)' },
     ],
     quota: true,
   },
@@ -153,7 +163,7 @@ const ENDPOINTS = [
     path: '/api/brat',
     name: 'Brat',
     description: 'Devuelve una imagen PNG cuadrada con fondo blanco y el texto en negro.',
-    params: [{ name: 'text', required: true, example: 'hola que tal', description: 'Texto de la imagen' }],
+    params: [{ name: 'text', required: true, description: 'Texto de la imagen' }],
     quota: true,
   },
   {
@@ -163,7 +173,7 @@ const ENDPOINTS = [
     path: '/api/bratvideo',
     name: 'Brat Video',
     description: 'Devuelve un MP4 de 3 segundos con el texto brat y un movimiento sutil.',
-    params: [{ name: 'text', required: true, example: 'hola que tal', description: 'Texto del video' }],
+    params: [{ name: 'text', required: true, description: 'Texto del video' }],
     quota: true,
   },
   /* -------------------------------- Spotify ----------------------------- */
@@ -174,7 +184,7 @@ const ENDPOINTS = [
     path: '/api/download/spotify',
     name: 'Spotify Download',
     description: 'Descarga MP3 + portada de una pista de Spotify usando el catalogo libre emparejado.',
-    params: [{ name: 'url', required: true, example: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC', description: 'URL de pista, album o playlist' }],
+    params: [{ name: 'url', required: true, description: 'URL de pista, album o playlist' }],
     quota: true,
   },
   {
@@ -184,7 +194,7 @@ const ENDPOINTS = [
     path: '/api/search/spotify',
     name: 'Spotify Search',
     description: 'Busca pistas y devuelve su version descargable.',
-    params: [{ name: 'q', required: true, example: 'cancerbero', description: 'Cancion o artista' }],
+    params: [{ name: 'q', required: true, description: 'Cancion o artista' }],
     quota: true,
   },
   /* --------------------------------- Musica ----------------------------- */
@@ -205,7 +215,7 @@ const ENDPOINTS = [
     path: '/api/music/download',
     name: 'Guardar cancion',
     description: 'Guarda una cancion en la biblioteca del usuario autenticado (por nombre o por track).',
-    params: [{ name: 'q', required: false, example: 'neutro shorty', description: 'Nombre a buscar (guarda el primer resultado)' }],
+    params: [{ name: 'q', required: false, description: 'Nombre a buscar (guarda el primer resultado)' }],
     quota: false,
   },
   /* -------------------------------- Sistema ----------------------------- */

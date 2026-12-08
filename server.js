@@ -674,14 +674,24 @@ app.get(
     const info = await youtube.ytmp3(id);
     const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
 
+    // Descargamos el audio en el servidor (las URLs de Piped no son
+    // accesibles directamente por ffmpeg) y se lo pasamos por stdin.
+    const upstream = await fetch(info.audioSource, {
+      headers: { 'user-agent': 'Mozilla/5.0', accept: '*/*' },
+      redirect: 'follow',
+    });
+    if (!upstream.ok || !upstream.body) {
+      return fail(res, 502, 'No se pudo descargar el audio de origen (HTTP ' + upstream.status + ').');
+    }
+
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.setHeader('Cache-Control', 'no-store');
 
     const proc = spawn(
       ffmpeg,
-      ['-hide_banner', '-loglevel', 'error', '-user_agent', 'Mozilla/5.0', '-i', info.audioSource, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
+      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'] }
     );
 
     let started = false;
@@ -705,6 +715,22 @@ app.get(
       res.end();
     });
     req.on('close', () => proc.kill('SIGKILL'));
+
+    // Alimentar ffmpeg con el audio descargado.
+    const reader = upstream.body.getReader();
+    (async () => {
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!proc.stdin.write(Buffer.from(value))) await new Promise((r) => proc.stdin.once('drain', r));
+        }
+        proc.stdin.end();
+      } catch (err) {
+        try { proc.stdin.destroy(); } catch {}
+        if (!res.headersSent) fail(res, 502, 'Error leyendo el audio de origen: ' + err.message);
+      }
+    })();
   })
 );
 
@@ -738,6 +764,16 @@ app.get(
     if (!id) return fail(res, 400, 'Falta el id del video.');
     const info = await youtube.ytmp4(id);
     res.redirect(302, info.video_url);
+  })
+);
+
+app.get(
+  '/api/search/youtube',
+  asyncRoute(async (req, res) => {
+    const q = req.query.q || req.query.query || req.query.keywords;
+    if (!q) return fail(res, 400, 'Falta el parametro q.');
+    const tracks = await youtube.search(q, req.query.limit);
+    ok(res, { query: q, count: tracks.length, videos: tracks });
   })
 );
 

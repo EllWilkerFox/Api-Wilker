@@ -232,6 +232,38 @@ async function ytmp3(input) {
   };
 }
 
+async function search(query, limit = 20) {
+  if (!query) throw new Error('Falta el parametro q.');
+  const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+  let lastError = null;
+  for (const host of PIPED_HOSTS) {
+    try {
+      const data = await fetchJson(`${host}/search?q=${encodeURIComponent(query)}&filter=videos`, { timeout: 15000 });
+      const items = data?.items || data?.results || [];
+      const list = items
+        .map((it) => {
+          const id = it.url ? String(it.url).match(/v=([A-Za-z0-9_-]{11})/)?.[1] || String(it.url).split('/').pop() : it.id;
+          if (!id || String(id).length !== 11) return null;
+          return {
+            videoId: id,
+            title: it.title || '',
+            thumbnail: it.thumbnail || (it.thumbnails && it.thumbnails[0]?.url) || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+            duration: it.duration || null,
+            uploader: it.uploaderName || it.uploader || null,
+            views: it.views ?? null,
+            url: `https://www.youtube.com/watch?v=${id}`,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, lim);
+      if (list.length) return list;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('No se pudo buscar en YouTube.');
+}
+
 function sanitize(name) {
   return String(name || 'audio')
     .replace(/[\\/:*?"<>|]+/g, '_')
@@ -256,6 +288,7 @@ module.exports = {
   resolve,
   ytmp3,
   ytmp4,
+  search,
   audioSourceFor,
   sanitize,
   probeAudio,
