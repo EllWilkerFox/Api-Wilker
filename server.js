@@ -673,7 +673,7 @@ app.get(
     try {
       info = await youtube.ytmp3(id);
     } catch (err) {
-      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 200));
+      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
     }
     const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
     const tmpPath = path.join(os.tmpdir(), `ytmp3-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
@@ -697,7 +697,7 @@ app.get(
       stream.pipe(res);
     } catch (err) {
       try { fs.unlinkSync(tmpPath); } catch {}
-      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 200));
+      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
       else res.end();
     }
   })
@@ -736,7 +736,7 @@ app.get(
     try {
       info = await youtube.ytmp4(id);
     } catch (err) {
-      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 200));
+      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
     }
     const fileName = sanitizeFileName(info.fileName || `${info.title}.mp4`, 'video.mp4');
     const tmpPath = path.join(os.tmpdir(), `ytmp4-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`);
@@ -760,7 +760,7 @@ app.get(
       stream.pipe(res);
     } catch (err) {
       try { fs.unlinkSync(tmpPath); } catch {}
-      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 200));
+      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180) + ' | Configura YOUTUBE_COOKIE (y opcional YOUTUBE_PROXY_URL) en Render.');
       else res.end();
     }
   })

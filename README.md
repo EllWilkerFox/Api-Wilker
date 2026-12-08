@@ -29,6 +29,8 @@ Variables opcionales:
 | `TIKTOK_PROXY_URL`  | Proxy residencial opcional para TikTok (`http://user:pass@host:port`) |
 | `TIKTOK_COOKIE`     | Cookies de TikTok opcionales para buscar desde IPs bloqueadas |
 | `FACEBOOK_COOKIE`   | Cookies de Facebook opcionales para videos con restricción |
+| `YOUTUBE_COOKIE`    | Cookies de YouTube (Netscape o header `Cookie`) para evitar el bloqueo "Sign in to confirm you're not a bot" en Render |
+| `YOUTUBE_PROXY_URL` | Proxy residencial opcional para YouTube (`http://user:pass@host:port`) |
 | `UPSTASH_REDIS_REST_URL` | URL REST de la base de datos Upstash |
 | `UPSTASH_REDIS_REST_TOKEN` | Token REST de la base de datos Upstash |
 

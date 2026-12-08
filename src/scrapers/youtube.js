@@ -30,6 +30,38 @@ function ytdlpBinary() {
   return 'yt-dlp';
 }
 
+const os = require('os');
+
+let cookieFilePath = null;
+function resolveCookieFile() {
+  if (cookieFilePath && fs.existsSync(cookieFilePath)) return cookieFilePath;
+  const explicit = process.env.YOUTUBE_COOKIE_FILE || process.env.YOUTUBE_COOKIES_FILE;
+  if (explicit && fs.existsSync(explicit)) { cookieFilePath = explicit; return cookieFilePath; }
+  const raw = process.env.YOUTUBE_COOKIE || process.env.YOUTUBE_COOKIES;
+  if (!raw) return null;
+  // Si parece ruta de archivo existente, usarla directamente.
+  if (fs.existsSync(raw)) { cookieFilePath = raw; return cookieFilePath; }
+  // Si es contenido Netscape o texto con saltos de linea, escribir a archivo temporal.
+  if (raw.includes('\n') || raw.trimStart().startsWith('#')) {
+    const p = path.join(os.tmpdir(), 'youtube-cookies.txt');
+    try { fs.writeFileSync(p, raw.trim() + '\n'); cookieFilePath = p; return cookieFilePath; } catch { return null; }
+  }
+  return null;
+}
+
+function ytdlpBaseArgs() {
+  const args = ['--js-runtimes', 'node', '--no-warnings'];
+  const proxy = process.env.YOUTUBE_PROXY_URL || process.env.YTDLP_PROXY || process.env.YOUTUBE_PROXY;
+  if (proxy) args.push('--proxy', proxy);
+  const cf = resolveCookieFile();
+  if (cf) args.push('--cookies', cf);
+  const raw = process.env.YOUTUBE_COOKIE || process.env.YOUTUBE_COOKIES;
+  if (raw && !cf) args.push('--add-header', `Cookie: ${raw}`);
+  // Mejorar compatibilidad con YouTube desde IPs de datacenter.
+  args.push('--extractor-args', 'youtube:player_client=mweb,tv,web_safari');
+  return args;
+}
+
 function runYtdlp(args) {
   return new Promise((resolve, reject) => {
     execFile(ytdlpBinary(), args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -67,7 +99,7 @@ function sanitize(name) {
 
 async function meta(id) {
   const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = ['--js-runtimes', 'node', '--no-warnings', '--skip-download', '--print', '%(title)s\t%(duration)s\t%(uploader)s', url];
+  const args = [...ytdlpBaseArgs(), '--skip-download', '--print', '%(title)s\t%(duration)s\t%(uploader)s', url];
   const { stdout } = await runYtdlp(args);
   const line = String(stdout || '').trim().split('\n').filter(Boolean).pop() || '';
   const [title, duration, uploader] = line.split('\t');
@@ -158,7 +190,7 @@ async function search(query, limit = 20) {
 
 async function downloadMp3(id, filePath) {
   const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = ['--js-runtimes', 'node', '--no-warnings'];
+  const args = [...ytdlpBaseArgs()];
   if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath);
   args.push('-x', '--audio-format', 'mp3', '--audio-quality', '192K', '-o', filePath, url);
   await runYtdlp(args);
@@ -166,7 +198,7 @@ async function downloadMp3(id, filePath) {
 
 async function downloadMp4(id, filePath) {
   const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = ['--js-runtimes', 'node', '--no-warnings'];
+  const args = [...ytdlpBaseArgs()];
   if (ffmpegPath) args.push('--ffmpeg-location', ffmpegPath);
   args.push('-f', 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best', '--merge-output-format', 'mp4', '-o', filePath, url);
   await runYtdlp(args);
