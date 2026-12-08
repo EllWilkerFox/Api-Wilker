@@ -1,51 +1,27 @@
 'use strict';
 
-const { fetchJson, request } = require('../lib/http');
-
-let ytdl = null;
-try {
-  // v4 expone la API clasica (getInfo, chooseFormat, ytdl(url)).
-  ytdl = require('@distube/ytdl-core');
-} catch (err) {
-  console.warn('[youtube] ytdl-core no disponible:', err.message);
-}
-
 let ffmpegPath = null;
 try {
   ffmpegPath = require('ffmpeg-static');
 } catch (err) {
-  console.warn('[youtube] ffmpeg-static no disponible, el MP3 usara el fallback:', err.message);
+  console.warn('[youtube] ffmpeg-static no disponible:', err.message);
 }
 
-const PIPED_HOSTS = [
-  'https://api.piped.private.coffee',
-  'https://pipedapi.kavin.rocks',
-  'https://pipedapi.astartes.nl',
-  'https://pipedapi.drgns.space',
-  'https://pipedapi.leptons.xyz',
-  'https://piped-api.lunar.icu',
-  'https://pipedapi.nosebs.ru',
-];
+const { exec, constants } = require('youtube-dl-exec');
 
-const CACHE_TTL = 1000 * 60 * 10;
-const cache = new Map();
+const YTDLP_BIN = constants.YOUTUBE_DL_PATH;
 
-function cacheGet(id) {
-  const hit = cache.get(id);
-  if (!hit) return null;
-  if (Date.now() - hit.ts > CACHE_TTL) {
-    cache.delete(id);
-    return null;
+function baseOpts() {
+  const opts = {
+    jsRuntimes: 'node',
+    noWarnings: true,
+    skipDownload: true,
+  };
+  if (ffmpegPath) opts.ffmpegLocation = ffmpegPath;
+  if (process.env.YOUTUBE_COOKIE) {
+    opts.addHeader = `Cookie: ${process.env.YOUTUBE_COOKIE}`;
   }
-  return hit.value;
-}
-
-function cacheSet(id, value) {
-  cache.set(id, { ts: Date.now(), value });
-  if (cache.size > 200) {
-    const oldest = [...cache.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
-    if (oldest) cache.delete(oldest[0]);
-  }
+  return opts;
 }
 
 function extractId(input) {
@@ -62,208 +38,6 @@ function extractId(input) {
   return null;
 }
 
-async function pipedStreams(id) {
-  let lastError = null;
-  for (const host of PIPED_HOSTS) {
-    try {
-      const data = await fetchJson(`${host}/streams/${id}`, { timeout: 15000 });
-      if (data && data.title) return data;
-      lastError = new Error('respuesta vacia');
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError || new Error('Ningun servidor de YouTube respondio');
-}
-
-function pickBestProgressive(videoStreams = []) {
-  const candidates = videoStreams
-    .filter(
-      (v) =>
-        v &&
-        v.url &&
-        v.mimeType === 'video/mp4' &&
-        v.videoOnly === false &&
-        !/hls|lbry/i.test(v.quality || '')
-    )
-    .map((v) => ({ ...v, height: parseInt(String(v.quality).replace(/\D/g, ''), 10) || 0 }))
-    .sort((a, b) => b.height - a.height);
-  return candidates[0] || null;
-}
-
-async function resolve(id) {
-  const cached = cacheGet(id);
-  if (cached) return cached;
-
-  const result = {
-    videoId: id,
-    title: '',
-    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-    duration: null,
-    uploader: null,
-    views: null,
-    publishDate: null,
-    progressiveUrl: null,
-    progressiveQuality: null,
-    audioUrl: null,
-    source: null,
-  };
-
-  // 1) Extraccion directa con ytdl-core (mejor calidad de audio).
-  if (ytdl && typeof ytdl.getInfo === 'function') {
-    try {
-      const requestOptions = { timeout: 20000 };
-      if (process.env.YOUTUBE_COOKIE) {
-        requestOptions.headers = { cookie: process.env.YOUTUBE_COOKIE };
-      }
-      const info = await ytdl.getInfo(`https://www.youtube.com/watch?v=${id}`, { requestOptions });
-      const details = info.videoDetails || {};
-      result.title = details.title || result.title;
-      result.duration = Number(details.lengthSeconds) || null;
-      result.uploader = details.author?.name || details.ownerChannelName || null;
-      result.thumbnail = details.thumbnails?.slice(-1)[0]?.url || result.thumbnail;
-      const audio = ytdl.chooseFormat(info.formats, { quality: 'highestaudio', filter: 'audioonly' });
-      if (audio && audio.url) {
-        result.audioUrl = audio.url;
-        result.source = 'ytdl-core';
-      }
-      const progressive = (info.formats || []).find((f) => f.hasAudio && f.hasVideo && f.container === 'mp4');
-      if (progressive && progressive.url) {
-        result.progressiveUrl = progressive.url;
-        result.progressiveQuality = progressive.qualityLabel || 'mp4';
-      }
-    } catch (err) {
-      result.ytdlError = String(err.message || err).slice(0, 200);
-      console.warn('[youtube] ytdl-core fallo para', id, '-', result.ytdlError.slice(0, 120));
-    }
-  }
-
-  // 2) Fallback a instancias Piped (funcionan desde servidores/datacenters).
-  if (!result.progressiveUrl) {
-    try {
-      const data = await pipedStreams(id);
-      result.title = result.title || data.title || id;
-      result.duration = result.duration || data.duration || null;
-      result.uploader = result.uploader || data.uploader || null;
-      result.thumbnail = data.thumbnailUrl || result.thumbnail;
-      result.views = data.views ?? null;
-      result.publishDate = data.uploadDate || null;
-      const best = pickBestProgressive(data.videoStreams || []);
-      if (best) {
-        result.progressiveUrl = best.url;
-        result.progressiveQuality = best.quality;
-        result.source = result.source || 'piped';
-      }
-    } catch (err) {
-      if (!result.audioUrl) {
-        const botCheck = /bot|sign in|cookies|login/i.test(`${result.ytdlError || ''} ${err.message || ''}`);
-        throw new Error(
-          botCheck
-            ? 'YouTube esta pidiendo verificacion desde la IP de este servidor. Ejecuta la API en una conexion residencial (tu PC) o define YOUTUBE_COOKIE con las cookies de una cuenta de YouTube.'
-            : 'No se pudo leer el video de YouTube: ' + String(err.message).slice(0, 140)
-        );
-      }
-    }
-  }
-
-  if (!result.title && !result.progressiveUrl && !result.audioUrl) {
-    throw new Error('Video no encontrado o privado.');
-  }
-
-  cacheSet(id, result);
-  return result;
-}
-
-async function ytmp4(input) {
-  const id = extractId(input);
-  if (!id) throw new Error('URL de YouTube invalida.');
-
-  const data = await resolve(id);
-  let url = data.progressiveUrl;
-  let quality = data.progressiveQuality || 'mp4';
-
-  if (!url && data.audioUrl) {
-    throw new Error('Este video no tiene pista de video progresiva. Prueba con otro enlace.');
-  }
-
-  if (!url) {
-    // ultimo recurso: formato mp4 con video de piped aunque no tenga audio
-    const piped = await pipedStreams(id);
-    const anyMp4 = (piped.videoStreams || [])
-      .filter((v) => v.mimeType === 'video/mp4' && v.url && !/hls|lbry/i.test(v.quality || ''))
-      .sort((a, b) => (parseInt(b.quality) || 0) - (parseInt(a.quality) || 0))[0];
-    if (!anyMp4) throw new Error('No se encontro una pista MP4 para este video.');
-    url = anyMp4.url;
-    quality = anyMp4.quality;
-  }
-
-  return {
-    videoId: id,
-    title: data.title,
-    thumbnail: data.thumbnail,
-    duration: data.duration,
-    uploader: data.uploader,
-    format: 'mp4',
-    quality,
-    source: data.source,
-    video_url: url,
-  };
-}
-
-async function ytmp3(input) {
-  const id = extractId(input);
-  if (!id) throw new Error('URL de YouTube invalida.');
-
-  const data = await resolve(id);
-  const audioSource = data.audioUrl || data.progressiveUrl;
-  if (!audioSource) throw new Error('No se encontro una pista de audio para este video.');
-
-  return {
-    videoId: id,
-    title: data.title,
-    thumbnail: data.thumbnail,
-    duration: data.duration,
-    uploader: data.uploader,
-    format: 'mp3',
-    bitrate: '192 kbps',
-    source: data.source || 'piped',
-    audioSource,
-    fileName: `${sanitize(data.title || id)}.mp3`,
-  };
-}
-
-async function search(query, limit = 20) {
-  if (!query) throw new Error('Falta el parametro q.');
-  const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
-  let lastError = null;
-  for (const host of PIPED_HOSTS) {
-    try {
-      const data = await fetchJson(`${host}/search?q=${encodeURIComponent(query)}&filter=videos`, { timeout: 15000 });
-      const items = data?.items || data?.results || [];
-      const list = items
-        .map((it) => {
-          const id = it.url ? String(it.url).match(/v=([A-Za-z0-9_-]{11})/)?.[1] || String(it.url).split('/').pop() : it.id;
-          if (!id || String(id).length !== 11) return null;
-          return {
-            videoId: id,
-            title: it.title || '',
-            thumbnail: it.thumbnail || (it.thumbnails && it.thumbnails[0]?.url) || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-            duration: it.duration || null,
-            uploader: it.uploaderName || it.uploader || null,
-            views: it.views ?? null,
-            url: `https://www.youtube.com/watch?v=${id}`,
-          };
-        })
-        .filter(Boolean)
-        .slice(0, lim);
-      if (list.length) return list;
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError || new Error('No se pudo buscar en YouTube.');
-}
-
 function sanitize(name) {
   return String(name || 'audio')
     .replace(/[\\/:*?"<>|]+/g, '_')
@@ -272,15 +46,120 @@ function sanitize(name) {
     .slice(0, 80) || 'audio';
 }
 
-/** Devuelve el stream de audio remoto para alimentar a ffmpeg. */
-async function audioSourceFor(input) {
-  const info = await ytmp3(input);
-  return info;
+async function meta(id) {
+  const opts = { ...baseOpts(), print: '%(title)s\t%(duration)s\t%(uploader)s' };
+  const out = await exec(`https://www.youtube.com/watch?v=${id}`, opts);
+  const line = String(out.stdout || '').trim().split('\n').filter(Boolean).pop() || '';
+  const [title, duration, uploader] = line.split('\t');
+  return {
+    title: title && title !== 'NA' ? title : id,
+    duration: Number(duration) || null,
+    uploader: uploader && uploader !== 'NA' ? uploader : null,
+  };
 }
 
-async function probeAudio(url) {
-  const res = await request(url, { method: 'HEAD', timeout: 15000 });
-  return res.ok;
+async function resolve(id) {
+  const m = await meta(id);
+  return {
+    videoId: id,
+    title: m.title,
+    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+    duration: m.duration,
+    uploader: m.uploader,
+    source: 'yt-dlp',
+  };
+}
+
+async function ytmp3(input) {
+  const id = extractId(input);
+  if (!id) throw new Error('URL de YouTube invalida.');
+  const data = await resolve(id);
+  return {
+    videoId: id,
+    title: data.title,
+    thumbnail: data.thumbnail,
+    duration: data.duration,
+    uploader: data.uploader,
+    format: 'mp3',
+    bitrate: '192 kbps',
+    source: 'yt-dlp',
+    fileName: `${sanitize(data.title || id)}.mp3`,
+  };
+}
+
+async function ytmp4(input) {
+  const id = extractId(input);
+  if (!id) throw new Error('URL de YouTube invalida.');
+  const data = await resolve(id);
+  return {
+    videoId: id,
+    title: data.title,
+    thumbnail: data.thumbnail,
+    duration: data.duration,
+    uploader: data.uploader,
+    format: 'mp4',
+    quality: '720p',
+    source: 'yt-dlp',
+    fileName: `${sanitize(data.title || id)}.mp4`,
+  };
+}
+
+async function search(query, limit = 20) {
+  if (!query) throw new Error('Falta el parametro q.');
+  const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+  const opts = {
+    ...baseOpts(),
+    print: '%(id)s\t%(title)s\t%(duration)s\t%(uploader)s',
+    flatPlaylist: true,
+  };
+  const out = await exec(`ytsearch${lim}:${query}`, opts);
+  const lines = String(out.stdout || '').trim().split('\n').filter(Boolean);
+  const list = lines
+    .map((line) => {
+      const [id, title, duration, uploader] = line.split('\t');
+      if (!id || String(id).length !== 11) return null;
+      return {
+        videoId: id,
+        title: title && title !== 'NA' ? title : '',
+        thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        duration: Number(duration) || null,
+        uploader: uploader && uploader !== 'NA' ? uploader : null,
+        url: `https://www.youtube.com/watch?v=${id}`,
+      };
+    })
+    .filter(Boolean);
+  if (!list.length) throw new Error('No se pudo buscar en YouTube.');
+  return list;
+}
+
+async function downloadMp3(id, filePath) {
+  const opts = {
+    ...baseOpts(),
+    output: filePath,
+    extractAudio: true,
+    audioFormat: 'mp3',
+    audioQuality: '192K',
+    skipDownload: false,
+  };
+  // baseOpts sets skipDownload:true; override
+  delete opts.skipDownload;
+  delete opts.print;
+  delete opts.flatPlaylist;
+  await exec(`https://www.youtube.com/watch?v=${id}`, opts);
+}
+
+async function downloadMp4(id, filePath) {
+  const opts = {
+    ...baseOpts(),
+    output: filePath,
+    format: 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best',
+    mergeOutputFormat: 'mp4',
+    skipDownload: false,
+  };
+  delete opts.skipDownload;
+  delete opts.print;
+  delete opts.flatPlaylist;
+  await exec(`https://www.youtube.com/watch?v=${id}`, opts);
 }
 
 module.exports = {
@@ -289,10 +168,13 @@ module.exports = {
   ytmp3,
   ytmp4,
   search,
-  audioSourceFor,
   sanitize,
-  probeAudio,
+  downloadMp3,
+  downloadMp4,
   get ffmpegPath() {
     return ffmpegPath;
+  },
+  get ytdlpPath() {
+    return YTDLP_BIN;
   },
 };

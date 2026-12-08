@@ -3,6 +3,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
@@ -668,69 +669,37 @@ app.get(
     const id = String(req.query.id || req.query.url || '');
     if (!id) return fail(res, 400, 'Falta el id del video.');
 
-    const ffmpeg = youtube.ffmpegPath;
-    if (!ffmpeg) return fail(res, 503, 'ffmpeg no esta disponible en el servidor (npm install ffmpeg-static).');
-
-    const info = await youtube.ytmp3(id);
-    const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
-
-    // Descargamos el audio en el servidor (las URLs de Piped no son
-    // accesibles directamente por ffmpeg) y se lo pasamos por stdin.
-    const upstream = await fetch(info.audioSource, {
-      headers: { 'user-agent': 'Mozilla/5.0', accept: '*/*' },
-      redirect: 'follow',
-    });
-    if (!upstream.ok || !upstream.body) {
-      return fail(res, 502, 'No se pudo descargar el audio de origen (HTTP ' + upstream.status + ').');
+    let info;
+    try {
+      info = await youtube.ytmp3(id);
+    } catch (err) {
+      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 200));
     }
+    const fileName = sanitizeFileName(info.fileName || `${info.title}.mp3`, 'audio.mp3');
+    const tmpPath = path.join(os.tmpdir(), `ytmp3-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
 
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-    res.setHeader('Cache-Control', 'no-store');
-
-    const proc = spawn(
-      ffmpeg,
-      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'],
-      { stdio: ['pipe', 'pipe', 'pipe'] }
-    );
-
-    let started = false;
-    proc.stdout.on('data', (chunk) => {
-      if (!started) started = true;
-      res.write(chunk);
-    });
-    let stderr = '';
-    proc.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
-    });
-    proc.on('error', (err) => {
-      if (!res.headersSent) fail(res, 502, 'No se pudo convertir el audio: ' + err.message);
+    try {
+      await youtube.downloadMp3(id, tmpPath);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      const stream = fs.createReadStream(tmpPath);
+      stream.on('error', (err) => {
+        if (!res.headersSent) fail(res, 502, 'Error leyendo el archivo: ' + err.message);
+        else res.end();
+      });
+      stream.on('close', () => {
+        try { fs.unlinkSync(tmpPath); } catch {}
+      });
+      req.on('close', () => {
+        try { stream.destroy(); } catch {}
+      });
+      stream.pipe(res);
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 200));
       else res.end();
-    });
-    proc.on('close', (code) => {
-      if (!started && code !== 0) {
-        const msg = stderr.split('\n').filter(Boolean).slice(-2).join(' ') || `ffmpeg salio con codigo ${code}`;
-        if (!res.headersSent) return fail(res, 502, 'Fallo la conversion: ' + msg.slice(0, 200));
-      }
-      res.end();
-    });
-    req.on('close', () => proc.kill('SIGKILL'));
-
-    // Alimentar ffmpeg con el audio descargado.
-    const reader = upstream.body.getReader();
-    (async () => {
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!proc.stdin.write(Buffer.from(value))) await new Promise((r) => proc.stdin.once('drain', r));
-        }
-        proc.stdin.end();
-      } catch (err) {
-        try { proc.stdin.destroy(); } catch {}
-        if (!res.headersSent) fail(res, 502, 'Error leyendo el audio de origen: ' + err.message);
-      }
-    })();
+    }
   })
 );
 
@@ -750,7 +719,7 @@ app.get(
       quality: info.quality,
       source: info.source,
       download_url: `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
-      direct_url: info.video_url,
+      direct_url: `https://www.youtube.com/watch?v=${info.videoId}`,
       fileName: `${youtube.sanitize(info.title)}.mp4`,
     };
   })
@@ -762,8 +731,38 @@ app.get(
   asyncRoute(async (req, res) => {
     const id = String(req.query.id || req.query.url || '');
     if (!id) return fail(res, 400, 'Falta el id del video.');
-    const info = await youtube.ytmp4(id);
-    res.redirect(302, info.video_url);
+
+    let info;
+    try {
+      info = await youtube.ytmp4(id);
+    } catch (err) {
+      return fail(res, 502, 'No se pudo leer el video: ' + String(err.message).slice(0, 200));
+    }
+    const fileName = sanitizeFileName(info.fileName || `${info.title}.mp4`, 'video.mp4');
+    const tmpPath = path.join(os.tmpdir(), `ytmp4-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`);
+
+    try {
+      await youtube.downloadMp4(id, tmpPath);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      const stream = fs.createReadStream(tmpPath);
+      stream.on('error', (err) => {
+        if (!res.headersSent) fail(res, 502, 'Error leyendo el archivo: ' + err.message);
+        else res.end();
+      });
+      stream.on('close', () => {
+        try { fs.unlinkSync(tmpPath); } catch {}
+      });
+      req.on('close', () => {
+        try { stream.destroy(); } catch {}
+      });
+      stream.pipe(res);
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+      if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 200));
+      else res.end();
+    }
   })
 );
 
