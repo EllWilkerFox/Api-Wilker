@@ -1,15 +1,5 @@
 'use strict';
 
-// Scraper de y2mate.gs, sacado de su propio JS (/js/<hash>/y2mate.js).
-// Flujo real del sitio:
-//   1. La API key viene ofuscada en el HTML: decrypt(base64, llave) con XOR.
-//   2. GET https://eta.<endpoint>/api/v1/auth?api_key=<key>  -> { geo, key }
-//   3. GET https://eta.<endpoint>/api/v1/init (Bearer <key>) -> { convertURL }
-//   4. GET <convertURL>&v=<id>&f=mp3|mp4 -> { redirectURL?, progressURL, downloadURL, progress }
-//   5. GET <progressURL> hasta progress >= 3
-//   6. downloadURL + &v=<id>&f=<formato>&r=<host>
-// Si la ruta "eta" falla, usa el respaldo interno (workers.dev) igual que el sitio.
-
 const axios = require('axios');
 
 const SITE = 'https://y2mate.gs';
@@ -18,14 +8,14 @@ const DEFAULT_ENDPOINT = 'etacloud.org';
 const INTERNAL_API =
   'https://fancy-sea-5d3d.holy-breeze-fec5.workers.dev/?m=i';
 const SESSION_TTL = 5 * 60 * 1000;
-const POLL_INTERVAL = 3000;
-const MAX_POLLS = 40;
+const POLL_INTERVAL = 1500;
+const MAX_POLLS = 20;
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 const http = axios.create({
-  timeout: 20000,
+  timeout: 15000,
   maxRedirects: 5,
   validateStatus: () => true,
   headers: {
@@ -75,7 +65,6 @@ function bodyText(res) {
   }
 }
 
-/** Lee del HTML la API key ofuscada y del JS el host de la API. */
 async function getCredentials() {
   const page = await http.get(SITE + LANG_PATH);
   if (page.status !== 200) throw new Error(`y2mate: HTTP ${page.status} en la home`);
@@ -152,7 +141,6 @@ function finalize(data, videoId, format, source) {
   };
 }
 
-/** Sigue progressURL hasta que el sitio marca progress >= 3. */
 async function followProgress(data, videoId, format, getUrl) {
   let current = data;
   let polls = 0;
@@ -167,7 +155,6 @@ async function followProgress(data, videoId, format, getUrl) {
   return finalize(current, videoId, format, 'y2mate');
 }
 
-/** Ruta principal: eta.etacloud.org (auth + init + convert). */
 async function viaEta(videoId, format) {
   const s = await getSession();
 
@@ -190,7 +177,6 @@ async function viaEta(videoId, format) {
   return followProgress(data, videoId, format, getUrl);
 }
 
-/** Respaldo del propio sitio cuando la ruta eta falla. */
 async function viaInternal(videoId, format) {
   const { apiKey } = await getCredentials();
   const getUrl = async (url) => {
@@ -212,11 +198,6 @@ async function viaInternal(videoId, format) {
   throw new Error('y2mate-internal: estado desconocido');
 }
 
-/**
- * Descarga via y2mate.gs.
- * @param {string} input URL o id de YouTube
- * @param {'mp3'|'mp4'} format
- */
 async function download(input, format = 'mp3') {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
