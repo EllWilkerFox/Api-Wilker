@@ -1,9 +1,5 @@
 'use strict';
 
-// Adaptado de la API de SaveTube (yt.savetube.me) para el proyecto.
-// Descarga directa via CDN de SaveTube: el servidor de ellos hace el trabajo
-// con YouTube, por lo que funciona desde IPs de datacenter (Render).
-
 const crypto = require('crypto');
 
 const BASE_KEY = 'C5D58EF67A7584E4A29F6C35BBC4EB12';
@@ -21,6 +17,18 @@ const HEADERS = {
 
 const YT_URL_RE =
   /^((?:https?:)?\/\/)?((?:www|m|music)\.)?(?:youtube\.com|youtu\.be)\/(?:watch\?v=)?(?:embed\/)?(?:v\/)?(?:shorts\/)?([a-zA-Z0-9_-]{11})/;
+
+const FALLBACK_CDNS = [
+  'cdn403.savetube.vip',
+  'cdn400.savetube.vip',
+  'cdn401.savetube.vip',
+  'cdn405.savetube.vip',
+  'cdn406.savetube.vip',
+];
+
+const CDN_CACHE_TTL = 10 * 60 * 1000;
+let cdnCache = null;
+let cdnCacheAt = 0;
 
 function extractId(input) {
   if (!input) return null;
@@ -40,7 +48,7 @@ function decrypt(enc) {
   return JSON.parse(out);
 }
 
-async function postJson(url, body, timeout = 20000) {
+async function postJson(url, body, timeout = 10000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
@@ -64,15 +72,9 @@ async function postJson(url, body, timeout = 20000) {
   }
 }
 
-const FALLBACK_CDNS = [
-  'cdn403.savetube.vip',
-  'cdn400.savetube.vip',
-  'cdn401.savetube.vip',
-  'cdn405.savetube.vip',
-  'cdn406.savetube.vip',
-];
+async function getCdnList(timeout = 8000, attempts = 2) {
+  if (cdnCache && Date.now() - cdnCacheAt < CDN_CACHE_TTL) return cdnCache;
 
-async function getCdnList(timeout = 15000, attempts = 4) {
   const list = [];
   for (let i = 0; i < attempts; i++) {
     const ctrl = new AbortController();
@@ -88,20 +90,20 @@ async function getCdnList(timeout = 15000, attempts = 4) {
     }
   }
   for (const c of FALLBACK_CDNS) if (!list.includes(c)) list.push(c);
+  cdnCache = list;
+  cdnCacheAt = Date.now();
   return list;
 }
 
 const VIDEO_QUALITIES = ['144', '240', '360', '480', '720', '1080', '1440', '2160'];
 const AUDIO_QUALITIES = ['128'];
 
-/** Errores en los que reintentar con otro CDN no sirve. */
 function isPermanent(message) {
   return /processing this video|not available|private video|video unavailable|removed|does not exist|invalid url/i.test(
     String(message || '')
   );
 }
 
-/** Devuelve los formatos disponibles del video (info autorizada de SaveTube). */
 async function getInfo(input) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
@@ -148,12 +150,6 @@ async function getInfo(input) {
   throw new Error(`SaveTube info fallo: ${lastError?.message || 'desconocido'}`);
 }
 
-/**
- * Descarga via SaveTube.
- * @param {string} input URL o id de YouTube
- * @param {'mp3'|'mp4'} format
- * @param {string} [quality] altura del video (144..2160) o bitrate de audio (128)
- */
 async function download(input, format = 'mp3', quality) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
@@ -175,7 +171,6 @@ async function download(input, format = 'mp3', quality) {
       const dec = decrypt(infoRes.data);
       if (!dec?.key) throw new Error('sin key de descarga');
 
-      // Ajusta la calidad pedida a las alturas que el video tiene de verdad.
       let actual = q;
       if (!isAudio) {
         const heights = [...new Set((dec.video_formats || []).map((v) => Number(v.height)).filter(Boolean))].sort(
