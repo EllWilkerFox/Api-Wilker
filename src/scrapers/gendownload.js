@@ -1,10 +1,5 @@
 'use strict';
 
-// Motor de respaldo para YouTube via GenDownload (gendownload.com).
-// Su API es publica y no requiere clave. El servicio descarga y mezcla en sus
-// servidores, por lo que tambien funciona desde IPs de datacenter cuando
-// SaveTube no puede convertir un video.
-
 const API_URL = 'https://gendownload.com/api/extract';
 
 const UA =
@@ -30,7 +25,7 @@ function extractId(input) {
   return m ? m[1] : null;
 }
 
-async function postJson(url, body, timeout = 22000) {
+async function postJson(url, body, timeout = 15000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
@@ -92,20 +87,13 @@ async function extract(input, attempts = 2) {
       });
     } catch (e) {
       lastError = e;
-      // Solo se reintenta ante fallos de red/timeout, no ante errores del servicio.
       if (!/aborted|fetch failed|network|ECONN|timeout/i.test(e.message)) throw e;
-      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 1200));
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 800));
     }
   }
   throw lastError;
 }
 
-/**
- * Obtiene los datos del video y el enlace de descarga de GenDownload.
- * @param {string} input URL o id de YouTube
- * @param {'mp3'|'mp4'} format
- * @param {string} [quality] altura deseada (144..2160)
- */
 async function download(input, format = 'mp4', quality) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube invalida.');
