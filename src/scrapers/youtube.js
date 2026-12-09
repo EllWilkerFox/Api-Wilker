@@ -2,7 +2,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const savetube = require('./savetube');
 const gendownload = require('./gendownload');
 const y2mate = require('./y2mate');
@@ -42,17 +41,14 @@ function cacheSet(id, format, file, data) {
 }
 
 async function descargarYCachear(url, id, format, data) {
-  const file = path.join(CACHE_DIR, `${id}_${format}_${Date.now()}.mp3`);
+  const file = path.join(CACHE_DIR, `${id}_${format}_${Date.now()}.${format}`);
   const res = await fetch(url, {
     headers: { 'user-agent': 'Mozilla/5.0' },
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 1000) throw new Error('Archivo vacío');
   fs.writeFileSync(file, buf);
-  if (buf.length < 1000) {
-    try { fs.unlinkSync(file); } catch {}
-    throw new Error('Archivo vacío');
-  }
   cacheSet(id, format, file, data);
   return { file, size: buf.length };
 }
@@ -79,11 +75,18 @@ function permanentError(err) {
   return new Error('No se puede descargar este video: YouTube aún lo está procesando (o es un directo/privado).');
 }
 
+function wrap(fn, ms, nombre) {
+  return Promise.race([
+    fn(),
+    new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout ${nombre}`)), ms)),
+  ]);
+}
+
 async function raceMotores(motores) {
   return Promise.race(
-    motores.map(async ({ nombre, fn }) => {
+    motores.map(async ({ nombre, fn, timeout }) => {
       try {
-        const result = await fn();
+        const result = await wrap(fn, timeout, nombre);
         if (result?.downloadUrl) return { ...result, motor: nombre };
         throw new Error('sin URL');
       } catch (e) {
@@ -97,7 +100,6 @@ async function ytmp3(input, opts = {}) {
   const id = extractId(input);
   if (!id) throw new Error('URL de YouTube inválida.');
 
-  // 1) Cache hit → instantáneo
   const cached = cacheGet(id, 'mp3');
   if (cached) {
     return {
@@ -111,23 +113,14 @@ async function ytmp3(input, opts = {}) {
     };
   }
 
-  // 2) Carrera de motores: el más rápido gana
-  const timeouts = { savetube: 12000, gendownload: 20000, y2mate: 25000 };
-
-  const wrap = (fn, ms) => Promise.race([
-    fn(),
-    new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
-  ]);
-
   let resultado = null;
   try {
     resultado = await raceMotores([
-      { nombre: 'gendownload', fn: () => wrap(() => gendownload.download(id, 'mp3'), timeouts.gendownload) },
-      { nombre: 'savetube',   fn: () => wrap(() => savetube.ytmp3(id), timeouts.savetube) },
-      { nombre: 'y2mate',     fn: () => wrap(() => y2mate.ytaudio(id), timeouts.y2mate) },
+      { nombre: 'gendownload', timeout: 18000, fn: () => gendownload.download(id, 'mp3') },
+      { nombre: 'savetube',   timeout: 12000, fn: () => savetube.ytmp3(id) },
+      { nombre: 'y2mate',     timeout: 20000, fn: () => y2mate.ytaudio(id) },
     ]);
   } catch {
-    // Fallback secuencial si la carrera falla entera
     for (const { nombre, fn } of [
       { nombre: 'savetube',   fn: () => savetube.ytmp3(id) },
       { nombre: 'gendownload', fn: () => gendownload.download(id, 'mp3') },
@@ -145,7 +138,6 @@ async function ytmp3(input, opts = {}) {
 
   if (!resultado?.downloadUrl) throw new Error('No se pudo descargar el audio.');
 
-  // 3) Descargar a disco y cachear
   if (opts.cachear) {
     try {
       const { file, size } = await descargarYCachear(resultado.downloadUrl, id, 'mp3', resultado);
@@ -163,9 +155,9 @@ async function ytmp4(input, quality) {
   if (!id) throw new Error('URL de YouTube inválida.');
 
   for (const { nombre, fn } of [
-    { nombre: 'savetube', fn: () => savetube.download(id, 'mp4', quality) },
+    { nombre: 'savetube',   fn: () => savetube.download(id, 'mp4', quality) },
     { nombre: 'gendownload', fn: () => gendownload.download(id, 'mp4', quality) },
-    { nombre: 'y2mate', fn: () => y2mate.ytvideo(id) },
+    { nombre: 'y2mate',     fn: () => y2mate.ytvideo(id) },
   ]) {
     try {
       const r = await fn();
