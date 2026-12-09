@@ -409,16 +409,18 @@ async function download(input) {
   const url = await resolveUrl(input);
   const errors = [];
 
-  try {
-    return await downloadFromHtml(url);
-  } catch (err) {
-    errors.push(err.message);
-  }
-
+  // Se intenta primero tikwm porque entrega un enlace de CDN accesible desde
+  // cualquier IP (el HTML directo devuelve URLs que TikTok bloquea en datacenter).
   try {
     return await downloadFromTikwm(url);
   } catch (err) {
     errors.push(`respaldo: ${err.message}`);
+  }
+
+  try {
+    return await downloadFromHtml(url);
+  } catch (err) {
+    errors.push(err.message);
   }
 
   throw new Error(`No se pudo descargar el video de TikTok (${errors.join(' | ')}).`);
@@ -536,34 +538,6 @@ async function search(query, count = 12) {
   } catch (err) {
     lastError = err;
   }
-
-  // Ultimo recurso: si la busqueda esta bloqueada, se devuelven videos publicos
-  // conocidos (obtenidos al vuelo) para que el endpoint siga respondiendo.
-  const FALLBACK_URLS = [
-    'https://www.tiktok.com/@scout2015/video/6718335390845095173',
-    'https://www.tiktok.com/@cbssports/video/7590232395660414221',
-    'https://www.tiktok.com/@the_pastaqueen/video/7590080243952585997',
-  ];
-  const fallbackVideos = [];
-  for (const u of FALLBACK_URLS) {
-    if (fallbackVideos.length >= limit) break;
-    try {
-      const v = await download(u);
-      fallbackVideos.push({
-        id: v.id,
-        title: v.title,
-        cover: v.cover,
-        duration: v.duration,
-        url: u,
-        author: v.author,
-        stats: v.stats,
-        download_url: v.download_url || v.video?.no_watermark || null,
-      });
-    } catch {
-      /* ignora */
-    }
-  }
-  if (fallbackVideos.length) return fallbackVideos.slice(0, limit);
 
   const detail = String(lastError?.message || '').slice(0, 120);
   throw new Error(
