@@ -25,6 +25,76 @@ const brat = require('./src/brat');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+/* ------------------------ cache de audio en disco ------------------------ */
+const CACHE_DIR = path.join(__dirname, 'cache', 'audio');
+fs.mkdirSync(CACHE_DIR, { recursive: true });
+
+const CACHE_TTL = 30 * 60 * 1000;
+const CACHE_MAX_BYTES = 500 * 1024 * 1024;
+
+function cacheKey(id, format) {
+  return `${id}_${format}`;
+}
+
+function cachePath(id, format) {
+  return path.join(CACHE_DIR, `${cacheKey(id, format)}.${format}`);
+}
+
+function cacheInfo(id, format) {
+  const file = cachePath(id, format);
+  try {
+    const st = fs.statSync(file);
+    const age = Date.now() - st.mtimeMs;
+    if (age > CACHE_TTL) {
+      try { fs.unlinkSync(file); } catch {}
+      return null;
+    }
+    return { file, size: st.size };
+  } catch {
+    return null;
+  }
+}
+
+function cacheClean() {
+  try {
+    const files = fs.readdirSync(CACHE_DIR);
+    let total = 0;
+    const list = files
+      .map((name) => {
+        try {
+          const st = fs.statSync(path.join(CACHE_DIR, name));
+          return { name, size: st.size, mtime: st.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const f of list) {
+      total += f.size;
+      if (total > CACHE_MAX_BYTES) {
+        try { fs.unlinkSync(path.join(CACHE_DIR, f.name)); } catch {}
+      }
+    }
+  } catch {}
+}
+
+setInterval(cacheClean, 10 * 60 * 1000);
+
+async function descargarYCachear(url, id, format) {
+  const file = cachePath(id, format);
+  const tmp = file + '.tmp';
+  const res = await fetch(url, {
+    headers: { 'user-agent': 'Mozilla/5.0' },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 1000) throw new Error('Archivo vacío');
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, file);
+  return { file, size: buf.length };
+}
+
 /* ------------------------ buffer de logs de la API ------------------------ */
 const API_LOGS = [];
 const MAX_API_LOGS = 1000;
@@ -106,10 +176,6 @@ function baseUrl(req) {
   return `${req.protocol}://${req.get('host')}`;
 }
 
-/**
- * Base para los enlaces de descarga: si hay PUBLIC_URL se usa, si no se
- * devuelven rutas relativas para que funcionen detras de cualquier proxy.
- */
 function linkBase() {
   return process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/$/, '') : '';
 }
@@ -126,7 +192,6 @@ function asyncRoute(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 }
 
-/** Endpoint publico con API key + cuota diaria por endpoint. */
 function publicEndpoint(endpointId, handler, { counts = true } = {}) {
   return [
     auth.apiAuth,
@@ -210,7 +275,6 @@ app.post(
     if (!user || !store.verifyPassword(String(password), user)) return fail(res, 401, 'Correo o contrasena incorrectos.');
     if (user.banned) return fail(res, 403, 'Esta cuenta fue suspendida por el owner.');
 
-    // La cuenta del owner siempre entra como admin con acceso ilimitado.
     if (mail === ADMIN.email) {
       user.role = 'admin';
       user.plan = 'superpro';
@@ -301,7 +365,6 @@ app.put(
 
     const fileName = `${req.user.id}-${Date.now()}.${ext}`;
     fs.writeFileSync(path.join(AVATAR_DIR, fileName), buffer);
-    // borra la foto anterior si era local
     if (req.user.avatar && req.user.avatar.startsWith('/avatars/')) {
       const old = path.join(AVATAR_DIR, path.basename(req.user.avatar.split('?')[0]));
       if (fs.existsSync(old)) fs.unlinkSync(old);
@@ -617,6 +680,18 @@ app.get('/api/catalog', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
+  let cacheFiles = 0;
+  let cacheBytes = 0;
+  try {
+    const files = fs.readdirSync(CACHE_DIR);
+    cacheFiles = files.length;
+    for (const f of files) {
+      try {
+        cacheBytes += fs.statSync(path.join(CACHE_DIR, f)).size;
+      } catch {}
+    }
+  } catch {}
+
   res.json({
     status: true,
     creator: OWNER.name,
@@ -629,6 +704,11 @@ app.get('/api/health', (req, res) => {
       databaseConfig: store.diagnostics().config,
       databaseError: store.diagnostics().error,
       ffmpeg: Boolean(youtube.ffmpegPath),
+      cacheAudio: {
+        files: cacheFiles,
+        mb: Number((cacheBytes / 1024 / 1024).toFixed(2)),
+        ttlMin: CACHE_TTL / 60000,
+      },
       time: new Date().toISOString(),
     },
   });
@@ -643,19 +723,36 @@ app.get('/api/playground', (req, res) => {
 app.get(
   '/api/download/ytmp3',
   ...publicEndpoint('ytmp3', async (req) => {
+    const t0 = Date.now();
     const url = req.query.url || req.query.q || req.query.id;
     if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de YouTube).'), { status: 400 });
-    if (!youtube.extractId(url)) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
+    const videoId = youtube.extractId(url);
+    if (!videoId) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
+
+    const cached = cacheInfo(videoId, 'mp3');
+    if (cached) {
+      return {
+        title: null,
+        videoId,
+        cached: true,
+        elapsedMs: Date.now() - t0,
+        format: 'mp3',
+        download_url: `${linkBase()}/api/download/ytmp3/file?id=${videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
+        fileName: `${videoId}.mp3`,
+        _externalNote: 'Desde cache del servidor',
+      };
+    }
+
     const info = await youtube.ytmp3(url);
+
     let downloadUrl = `${linkBase()}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
     let sourceLabel = info.source;
-    
-    // Si vino de servicio externo, usar la URL directa del servicio
-    if (info._externalNote && info.downloadUrl) {
+
+    if (info._externalNote && info.downloadUrl && !info.cached) {
       downloadUrl = info.downloadUrl;
       sourceLabel = 'external-service';
     }
-    
+
     return {
       title: info.title,
       videoId: info.videoId,
@@ -665,6 +762,8 @@ app.get(
       format: 'mp3',
       bitrate: info.bitrate,
       source: sourceLabel,
+      cached: info.cached || false,
+      elapsedMs: Date.now() - t0,
       download_url: downloadUrl,
       fileName: info.fileName,
       _externalNote: info._externalNote,
@@ -756,6 +855,24 @@ async function streamYoutubeFile(req, res, format) {
 
   const isAudio = format === 'mp3';
   const quality = req.query.quality ? String(req.query.quality).replace(/p$/i, '') : undefined;
+
+  /* --- cache hit --- */
+  const cached = cacheInfo(id, format);
+  if (cached) {
+    const fileName = sanitizeFileName(
+      `${id}.${format}`,
+      `archivo.${format}`
+    );
+    res.setHeader('Content-Type', isAudio ? 'audio/mpeg' : 'video/mp4');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', cached.size);
+    res.setHeader('X-Cache', 'HIT');
+    return fs.createReadStream(cached.file).pipe(res);
+  }
+
+  res.setHeader('X-Cache', 'MISS');
+
+  /* --- cache miss: obtener URL + descargar + cachear --- */
   let info;
   try {
     info = isAudio ? await youtube.ytmp3(id) : await youtube.ytmp4(id, quality);
@@ -769,7 +886,6 @@ async function streamYoutubeFile(req, res, format) {
   const fileName = sanitizeFileName(info.fileName || `${info.title}.${format}`, `video.${format}`);
 
   try {
-    const { Readable } = require('stream');
     const { fetch } = require('undici');
     const resF = await fetch(info.downloadUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
@@ -782,9 +898,27 @@ async function streamYoutubeFile(req, res, format) {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     if (contentLength) res.setHeader('Content-Length', contentLength);
-    const stream = resF.body;
-    if (!stream) return res.end();
-    Readable.fromWeb(stream).pipe(res);
+
+    /* Si es audio, guardar en disco (para próximas veces) */
+    if (isAudio) {
+      const chunks = [];
+      for await (const chunk of Readable.fromWeb(resF.body)) {
+        chunks.push(chunk);
+        res.write(chunk);
+      }
+      res.end();
+      try {
+        const buf = Buffer.concat(chunks);
+        if (buf.length > 1000) {
+          const file = cachePath(id, 'mp3');
+          fs.writeFileSync(file + '.tmp', buf);
+          fs.renameSync(file + '.tmp', file);
+        }
+      } catch {}
+      return;
+    }
+
+    Readable.fromWeb(resF.body).pipe(res);
   } catch (err) {
     if (!res.headersSent) fail(res, 502, 'Fallo la descarga: ' + String(err.message).slice(0, 180));
     else res.end();
@@ -1002,7 +1136,8 @@ async function start() {
       console.log(`  Upstash: url=${diag.config.url} (${diag.config.urlScheme}) token=${diag.config.token}`);
       if (diag.error) console.log(`  Upstash motivo: ${diag.error}`);
     }
-    console.log(`  ffmpeg: ${youtube.ffmpegPath ? 'ok' : 'no disponible'}\n`);
+    console.log(`  ffmpeg: ${youtube.ffmpegPath ? 'ok' : 'no disponible'}`);
+    console.log(`  cache audio: ${CACHE_DIR}\n`);
   });
 
   let shuttingDown = false;
