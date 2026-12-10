@@ -54,10 +54,12 @@ async function resolveUrl(input) {
         method: 'GET',
         redirect: 'follow',
         headers: headers(),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(15000),
       });
-      await res.text();
-      if (res.url) url = res.url;
+      const text = await res.text();
+      if (res.url && res.url !== url) url = res.url;
+      const htmlId = videoIdFrom(text);
+      if (htmlId) return `https://www.facebook.com/watch/?v=${htmlId}`;
     } catch {}
   }
   return url;
@@ -85,40 +87,29 @@ async function getHtml(url) {
   const res = await fetch(url, {
     headers: headers({ referer: url }),
     redirect: 'follow',
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) {
-    throw Object.assign(new Error(`Facebook devolvio HTTP ${res.status}`), { status: 502 });
-  }
+  if (!res.ok) throw new Error(`Facebook devolvio HTTP ${res.status}`);
   return { html: await res.text(), finalUrl: res.url || url };
 }
 
-async function download(input) {
-  const resolved = await resolveUrl(input);
+async function viaFacebook(resolved, input) {
   let id = videoIdFrom(resolved) || videoIdFrom(input);
 
   if (!id && /facebook\.com/i.test(resolved)) {
-    const { html, finalUrl } = await getHtml(resolved);
-    id = videoIdFrom(finalUrl) || videoIdFrom(html);
+    try {
+      const { html, finalUrl } = await getHtml(resolved);
+      id = videoIdFrom(finalUrl) || videoIdFrom(html);
+    } catch (e) {
+      throw new Error(`Facebook bloqueo la redireccion: ${e.message}`);
+    }
   }
 
-  if (!id) {
-    throw Object.assign(
-      new Error(
-        'No se encontro el ID del video. Usa un enlace de /videos/, /reel/, /reels/ o /watch/?v=.'
-      ),
-      { status: 400 }
-    );
-  }
+  if (!id) throw new Error('No se encontro el ID del video (bloqueo de IP).');
 
   const { html } = await getHtml(`${FB}/video/embed?video_id=${encodeURIComponent(id)}`);
 
-  if (!html) {
-    throw Object.assign(
-      new Error('Facebook no devolvio el reproductor. El video puede ser privado o estar restringido.'),
-      { status: 502 }
-    );
-  }
+  if (!html) throw new Error('Facebook no devolvio el reproductor.');
 
   const hd = findUrl(html, ['hd_src', 'browser_native_hd_url', 'playable_url_quality_hd']);
   const sd = findUrl(html, ['sd_src', 'browser_native_sd_url', 'playable_url']);
@@ -127,14 +118,7 @@ async function download(input) {
   if (!hd && !sd && !dash) {
     const lower = html.toLowerCase();
     const isLogin = /login|checkpoint|inicia sesi|log in/i.test(lower);
-    throw Object.assign(
-      new Error(
-        isLogin
-          ? 'Facebook pide iniciar sesion para ver este video. Prueba con un video publico o define FACEBOOK_COOKIE.'
-          : 'Facebook no expuso un enlace MP4 para este video. Puede ser privado o no ser un video.'
-      ),
-      { status: 502 }
-    );
+    throw new Error(isLogin ? 'Facebook pide iniciar sesion.' : 'No se expuso un enlace MP4.');
   }
 
   const downloadUrl = hd || sd || dash;
@@ -146,15 +130,84 @@ async function download(input) {
   return {
     id,
     title: `Facebook video ${id}`,
-    description: '',
     thumbnail: `https://graph.facebook.com/${id}/picture?type=large`,
-    duration: null,
-    hd,
-    sd,
     download_url: downloadUrl,
     formats,
-    source: 'facebook',
+    source: 'facebook-native',
   };
+}
+
+async function viaFbdown(urlOriginal) {
+  const pageUrl = 'https://fbdown.net/download.php';
+  
+  const initRes = await fetch('https://fbdown.net/', {
+    headers: headers({ referer: 'https://fbdown.net/' }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const cookies = initRes.headers.get('set-cookie') || '';
+  await initRes.text();
+
+  const body = new URLSearchParams();
+  body.append('URLz', urlOriginal);
+
+  const res = await fetch(pageUrl, {
+    method: 'POST',
+    headers: headers({
+      'content-type': 'application/x-www-form-urlencoded',
+      'origin': 'https://fbdown.net',
+      'referer': 'https://fbdown.net/',
+      'cookie': cookies
+    }),
+    body: body.toString(),
+    signal: AbortSignal.timeout(20000)
+  });
+
+  const html = await res.text();
+
+  const hdMatch = html.match(/id="hdlink"[^>]*href="([^"]+)"/i) || html.match(/href="([^"]+)"[^>]*id="hdlink"/i);
+  const sdMatch = html.match(/id="sdlink"[^>]*href="([^"]+)"/i) || html.match(/href="([^"]+)"[^>]*id="sdlink"/i);
+
+  const hd = hdMatch ? decodeUrl(hdMatch[1]) : null;
+  const sd = sdMatch ? decodeUrl(sdMatch[1]) : null;
+
+  if (!hd && !sd) throw new Error('fbdown.net no pudo extraer el video.');
+
+  const downloadUrl = hd || sd;
+  const formats = [];
+  if (hd) formats.push({ quality: 'hd', url: hd });
+  if (sd) formats.push({ quality: 'sd', url: sd });
+
+  return {
+    id: 'fbdown-' + Date.now(),
+    title: 'Facebook video (fbdown)',
+    thumbnail: null,
+    download_url: downloadUrl,
+    formats,
+    source: 'fbdown.net',
+  };
+}
+
+async function download(input) {
+  let resolved = input;
+  try {
+    resolved = await resolveUrl(input);
+  } catch (e) {
+    // Si falla al resolver (ej. fb.watch), lo intentamos directo con fbdown
+    resolved = input;
+  }
+
+  try {
+    return await viaFacebook(resolved, input);
+  } catch (errFb) {
+    try {
+      return await viaFbdown(resolved);
+    } catch (errFbdown) {
+      throw Object.assign(
+        new Error(`Error FB: ${errFb.message} | Error Fallback: ${errFbdown.message}`),
+        { status: 502 }
+      );
+    }
+  }
 }
 
 module.exports = { download, videoIdFrom };
