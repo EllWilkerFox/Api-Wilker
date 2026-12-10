@@ -7,7 +7,9 @@ function headers(extra = {}) {
   return {
     'user-agent': UA,
     'accept-language': 'es-VE,es;q=0.9,en;q=0.8',
-    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    accept: 'application/json, text/plain, */*',
+    origin: 'https://snapsave.app',
+    referer: 'https://snapsave.app/',
     ...extra,
   };
 }
@@ -28,36 +30,13 @@ function extractId(input) {
   return null;
 }
 
-function getVideoData(html) {
-  let url = null;
-  
-  // Busca el enlace MP4 en el HTML de snapsave
-  const mp4Match = html.match(/href="(https:\/\/[^"]+\.mp4[^"]*)"/i) || 
-                   html.match(/"(https:\/\/[^"]+\.mp4[^"]*)"/i);
-  
-  if (mp4Match) {
-    url = mp4Match[1].replace(/&amp;/g, '&').replace(/\\/g, '');
-  }
-
-  if (!url) {
-    throw new Error('No se pudo extraer el enlace de descarga de la web.');
-  }
-
-  return {
-    download_url: url,
-    formats: [{ quality: 'hd', url }],
-  };
-}
-
 async function viaSnapsave(url) {
-  // 1. Obtener cookies iniciales de snapsave
   const init = await fetch('https://snapsave.app/', {
-    headers: headers()
+    headers: headers({ accept: 'text/html,application/xhtml+xml' })
   });
   const cookies = init.headers.get('set-cookie') || '';
   await init.text();
 
-  // 2. Preparar la petición POST con el enlace
   const params = new URLSearchParams();
   params.append('url', url);
 
@@ -65,20 +44,38 @@ async function viaSnapsave(url) {
     method: 'POST',
     headers: headers({
       'content-type': 'application/x-www-form-urlencoded',
-      'origin': 'https://snapsave.app',
-      'referer': 'https://snapsave.app/',
-      'cookie': cookies
+      cookie: cookies
     }),
     body: params.toString(),
     signal: AbortSignal.timeout(20000)
   });
 
-  if (!res.ok) {
-    throw new Error(`Snapsave devolvio HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`Snapsave devolvio HTTP ${res.status}`);
+  
+  const html = await res.text();
+  
+  let videoUrl = null;
+
+  const mp4Match = html.match(/href="(https:\/\/[^"]+\.mp4[^"]*)"/i) || 
+                   html.match(/"(https:\/\/[^"]+\.mp4[^"]*)"/i);
+
+  if (mp4Match) {
+    videoUrl = mp4Match[1]
+      .replace(/&amp;/g, '&')
+      .replace(/\\\//g, '/');
   }
 
-  const html = await res.text();
-  return getVideoData(html);
+  if (!videoUrl) {
+    if (html.includes('login') || html.includes('checkpoint')) {
+      throw new Error('El video es privado o Facebook pide iniciar sesion.');
+    }
+    throw new Error('La web no devolvio un enlace MP4. Intenta con otro video.');
+  }
+
+  return {
+    download_url: videoUrl,
+    formats: [{ quality: 'hd', url: videoUrl }],
+  };
 }
 
 async function download(input) {
@@ -86,8 +83,8 @@ async function download(input) {
     const data = await viaSnapsave(input);
     
     return {
-      id: extractId(input) || Date.now().toString(),
-      title: 'Facebook Video (Snapsave)',
+      id: extractId(input) || String(Date.now()),
+      title: 'Facebook Video',
       thumbnail: null,
       duration: null,
       hd: data.download_url,
@@ -98,7 +95,7 @@ async function download(input) {
     };
   } catch (e) {
     throw Object.assign(
-      new Error(`Error al descargar: ${e.message}`),
+      new Error(`Error: ${e.message}`),
       { status: 502 }
     );
   }
