@@ -5,6 +5,18 @@ const path = require('path');
 const savetube = require('./savetube');
 const gendownload = require('./gendownload');
 const y2mate = require('./y2mate');
+const { fetchJson } = require('../lib/http');
+
+const PIPED_HOSTS = [
+  'https://api.piped.private.coffee',
+  'https://pipedapi.adminforge.de',
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.astartes.nl',
+  'https://pipedapi.drgns.space',
+  'https://pipedapi.leptons.xyz',
+  'https://piped-api.lunar.icu',
+  'https://pipedapi.nosebs.ru',
+];
 
 const CACHE_DIR = path.join(__dirname, '..', 'cache', 'audio');
 const CACHE_TTL = 30 * 60 * 1000;
@@ -170,4 +182,91 @@ async function ytmp4(input, quality) {
   throw new Error('No se pudo descargar el video.');
 }
 
-module.exports = { extractId, ytmp3, ytmp4, permanentError };
+/**
+ * Analiza un enlace de YouTube y devuelve la informacion del video y los
+ * formatos de audio/video disponibles.
+ */
+async function info(input) {
+  const id = extractId(input);
+  if (!id) throw new Error('URL de YouTube inválida.');
+
+  try {
+    const data = await savetube.getInfo(id);
+    return { ...data, source: 'savetube' };
+  } catch (e) {
+    console.warn('[youtube] savetube info fallo:', e.message);
+  }
+
+  // Respaldo: metadatos desde Piped (sin enlaces de descarga directos).
+  let lastError = null;
+  for (const host of PIPED_HOSTS) {
+    try {
+      const data = await fetchJson(`${host}/streams/${id}`, { timeout: 15000 });
+      if (!data || !data.title) throw new Error('sin datos');
+      return {
+        videoId: id,
+        title: data.title || `Video ${id}`,
+        thumbnail: data.thumbnailUrl || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        duration: data.duration ?? null,
+        durationLabel: null,
+        uploader: data.uploader || null,
+        audio: savetube.AUDIO_QUALITIES.map((q) => ({
+          quality: q,
+          ext: 'mp3',
+          bitrate: `${q} kbps`,
+          label: `MP3 ${q} kbps`,
+        })),
+        video: savetube.VIDEO_QUALITIES.map((h) => ({
+          quality: `${h}p`,
+          height: Number(h),
+          ext: 'mp4',
+          label: `MP4 ${h}p`,
+        })),
+        source: 'piped',
+      };
+    } catch (e) {
+      lastError = e;
+    }
+  }
+
+  throw new Error('No se pudo obtener la informacion del video de YouTube: ' + String(lastError?.message || 'sin respuesta').slice(0, 120));
+}
+
+/** Busca videos de YouTube usando instancias publicas de Piped. */
+async function search(query, limit = 20) {
+  if (!query) throw new Error('Falta el parametro q.');
+  const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+  let lastError = null;
+
+  for (const host of PIPED_HOSTS) {
+    try {
+      const data = await fetchJson(`${host}/search?q=${encodeURIComponent(query)}&filter=videos`, { timeout: 15000 });
+      const items = data?.items || data?.results || [];
+      const list = items
+        .map((it) => {
+          const raw = it.url ? String(it.url) : '';
+          const id = (raw.match(/[?&]v=([A-Za-z0-9_-]{11})/) || [])[1] || (raw.match(/^\/([A-Za-z0-9_-]{11})/) || [])[1];
+          if (!id) return null;
+          return {
+            videoId: id,
+            title: it.title || '',
+            thumbnail: it.thumbnail || it.thumbnails?.[0]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+            duration: it.duration || null,
+            uploader: it.uploaderName || it.uploader || null,
+            views: it.views ?? null,
+            url: `https://www.youtube.com/watch?v=${id}`,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, lim);
+      if (list.length) return list;
+      lastError = new Error('sin resultados');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw new Error('No se pudo buscar en YouTube: ' + String(lastError?.message || 'sin respuesta').slice(0, 120));
+}
+
+module.exports = { extractId, ytmp3, ytmp4, info, search, permanentError };

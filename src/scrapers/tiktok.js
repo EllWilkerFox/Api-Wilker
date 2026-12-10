@@ -405,6 +405,81 @@ async function downloadFromTikwm(url) {
   return normalized;
 }
 
+function cleanHtmlText(value) {
+  return String(value || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Respaldo publico ssstik.io: recibe la URL y devuelve HTML con enlaces
+ * tikcdn listos para descargar (video sin marca de agua y audio MP3).
+ */
+async function downloadFromSsstik(url) {
+  const res = await tiktokFetch('https://ssstik.io/abc?url=dl', {
+    method: 'POST',
+    headers: browserHeaders({
+      accept: 'text/html,application/xhtml+xml',
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://ssstik.io',
+      referer: 'https://ssstik.io/en',
+    }),
+    body: `id=${encodeURIComponent(url)}&locale=en&tt=abc`,
+    signal: AbortSignal.timeout(25000),
+  });
+  const html = await res.text();
+  if (res.status !== 200 || !html) throw new Error(`ssstik respondio HTTP ${res.status}`);
+
+  let video = null;
+  let audio = null;
+  let cover = null;
+  for (const match of html.matchAll(/<a\b[^>]*>/gi)) {
+    const tag = match[0];
+    const href = (tag.match(/href="([^"]+)"/i) || [])[1];
+    const cls = (tag.match(/class="([^"]*)"/i) || [])[1] || '';
+    if (!href || !/^https?:\/\//i.test(href) || !/download_link/.test(cls)) continue;
+    if (/\bmusic\b/.test(cls)) audio = audio || href;
+    else if (/without_watermark/.test(cls)) video = video || href;
+  }
+  for (const match of html.matchAll(/<img\b[^>]*src="([^"]+)"/gi)) {
+    if (/tiktokcdn|tikcdn/i.test(match[1])) {
+      cover = match[1];
+      break;
+    }
+  }
+  if (!video && !audio) throw new Error('ssstik no entrego enlaces de descarga');
+
+  const id = (String(url).match(/\/video\/(\d+)/) || [])[1] || null;
+  const author = (String(url).match(/tiktok\.com\/@([^/]+)/) || [])[1] || null;
+  const heading = cleanHtmlText((html.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i) || [])[1]);
+
+  return {
+    id,
+    title: heading || '',
+    cover,
+    duration: null,
+    createdAt: null,
+    author: { username: author, nickname: heading || null, avatar: null },
+    stats: { plays: null, likes: null, comments: null, shares: null },
+    video: {
+      no_watermark: video,
+      hd: video,
+      watermark: video,
+      variants: [],
+    },
+    music: audio ? { title: null, author: null, url: audio } : null,
+    images: [],
+    download_url: video || audio,
+    source: 'ssstik',
+  };
+}
+
 async function download(input) {
   const url = await resolveUrl(input);
   const errors = [];
@@ -414,7 +489,13 @@ async function download(input) {
   try {
     return await downloadFromTikwm(url);
   } catch (err) {
-    errors.push(`respaldo: ${err.message}`);
+    errors.push(`tikwm: ${err.message}`);
+  }
+
+  try {
+    return await downloadFromSsstik(url);
+  } catch (err) {
+    errors.push(`ssstik: ${err.message}`);
   }
 
   try {
@@ -468,6 +549,71 @@ async function searchTikwm(keyword, limit) {
   if (body.code !== 0 || !body.data) throw new Error(body.msg || 'tikwm no devolvio resultados');
   const rows = body.data.videos || body.data.itemList || body.data.list || [];
   return rows.map(tikwmSearchItem).filter((row) => row && row.id);
+}
+
+function jinaHeaders() {
+  const headers = { accept: 'text/plain', 'x-respond-with': 'html' };
+  if (process.env.JINA_API_KEY) headers.authorization = `Bearer ${process.env.JINA_API_KEY}`;
+  return headers;
+}
+
+/**
+ * Respaldo de busqueda: lee la pagina publica del hashtag de TikTok a traves
+ * del lector r.jina.ai (que abre la pagina con un navegador real), porque
+ * TikTok bloquea la API web desde IPs de datacenter.
+ */
+async function searchViaJina(query, limit) {
+  const slug = String(query)
+    .replace(/^#/, '')
+    .trim()
+    .replace(/[^\p{L}\p{N}_]+/gu, '');
+  if (!slug) throw new Error('texto de busqueda vacio');
+
+  const res = await fetch(`https://r.jina.ai/https://www.tiktok.com/tag/${encodeURIComponent(slug)}`, {
+    headers: jinaHeaders(),
+    signal: AbortSignal.timeout(45000),
+  });
+  const html = await res.text();
+  if (res.status !== 200 || !html) throw new Error(`lector respondio HTTP ${res.status}`);
+
+  const covers = [...html.matchAll(/<img\b[^>]*src="([^"]+)"/gi)]
+    .map((m) => m[1].replace(/&amp;/g, '&'))
+    .filter((u) => /tiktokcdn/i.test(u) && /tplv-tiktokx-origin/.test(u));
+
+  const byId = new Map();
+  for (const match of html.matchAll(/<a\b[^>]*>/gi)) {
+    const tag = match[0];
+    const href = (tag.match(/href="([^"]*\/video\/\d+[^"]*)"/i) || [])[1];
+    if (!href) continue;
+    const full = href.startsWith('http') ? href : `${ORIGIN}${href}`;
+    const id = (full.match(/\/video\/(\d+)/) || [])[1];
+    const username = (full.match(/\/@([^/]+)/) || [])[1] || null;
+    if (!id) continue;
+    const title = cleanHtmlText((tag.match(/title="([^"]*)"/i) || [])[1]);
+    const current = byId.get(id);
+    if (current) {
+      if (title && !current.title) current.title = title;
+      continue;
+    }
+    byId.set(id, {
+      id,
+      title,
+      cover: null,
+      duration: null,
+      url: `${ORIGIN}/@${username}/video/${id}`,
+      author: { username, nickname: null },
+      stats: { plays: null, likes: null, comments: null },
+      download_url: null,
+    });
+  }
+
+  const videos = [...byId.values()].slice(0, limit);
+  videos.forEach((video, index) => {
+    video.cover = covers[index] || null;
+  });
+
+  if (!videos.length) throw new Error('sin resultados en la pagina publica del hashtag');
+  return videos;
 }
 
 async function search(query, count = 12) {
@@ -539,9 +685,15 @@ async function search(query, count = 12) {
     lastError = err;
   }
 
+  try {
+    return await searchViaJina(keyword, limit);
+  } catch (err) {
+    lastError = err;
+  }
+
   const detail = String(lastError?.message || '').slice(0, 120);
   throw new Error(
-    `TikTok bloquea las busquedas desde la IP de este servidor. Define TIKTOK_PROXY_URL con un proxy HTTP(S) residencial, o TIKTOK_COOKIE con una sesion iniciada, y reintenta. ${detail}`.trim()
+    `TikTok bloquea las busquedas desde la IP de este servidor. Define TIKTOK_PROXY_URL con un proxy HTTP(S) residencial, TIKTOK_COOKIE con una sesion iniciada o JINA_API_KEY para el respaldo publico, y reintenta. ${detail}`.trim()
   );
 }
 

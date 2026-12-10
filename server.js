@@ -737,7 +737,7 @@ app.get(
         cached: true,
         elapsedMs: Date.now() - t0,
         format: 'mp3',
-        download_url: `${linkBase()}/api/download/ytmp3/file?id=${videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`,
+        download_url: `${baseUrl(req)}/api/download/ytmp3/file?id=${videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`, 
         fileName: `${videoId}.mp3`,
         _externalNote: 'Desde cache del servidor',
       };
@@ -745,7 +745,7 @@ app.get(
 
     const info = await youtube.ytmp3(url);
 
-    let downloadUrl = `${linkBase()}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    let downloadUrl = `${baseUrl(req)}/api/download/ytmp3/file?id=${info.videoId}&apikey=${encodeURIComponent(req.user.apiKey)}`;
     let sourceLabel = info.source;
 
     if (info._externalNote && info.downloadUrl && !info.cached) {
@@ -781,7 +781,7 @@ app.get(
       if (!youtube.extractId(url)) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
       const data = await youtube.info(url);
       const key = encodeURIComponent(req.user.apiKey);
-      const base = linkBase();
+      const base = baseUrl(req);
       const target = encodeURIComponent(data.videoId);
 
       return {
@@ -825,7 +825,7 @@ app.get(
     if (!youtube.extractId(url)) throw Object.assign(new Error('URL de YouTube invalida.'), { status: 400 });
     const quality = req.query.quality ? String(req.query.quality).replace(/p$/i, '') : undefined;
     const info = await youtube.ytmp4(url, quality);
-    let downloadUrl = `${linkBase()}/api/download/ytmp4/file?id=${info.videoId}&quality=${encodeURIComponent(info.quality || '720p')}&apikey=${encodeURIComponent(req.user.apiKey)}`;
+    let downloadUrl = `${baseUrl(req)}/api/download/ytmp4/file?id=${info.videoId}&quality=${encodeURIComponent(info.quality || '720p')}&apikey=${encodeURIComponent(req.user.apiKey)}`;
     let sourceLabel = info.source;
 
     if (info._externalNote && info.downloadUrl) {
