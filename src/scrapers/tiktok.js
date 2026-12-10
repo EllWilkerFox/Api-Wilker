@@ -552,16 +552,53 @@ async function searchTikwm(keyword, limit) {
 }
 
 function jinaHeaders() {
-  const headers = { accept: 'text/plain', 'x-respond-with': 'html' };
+  const headers = { accept: 'text/plain' };
   if (process.env.JINA_API_KEY) headers.authorization = `Bearer ${process.env.JINA_API_KEY}`;
   return headers;
 }
 
 /**
- * Respaldo de busqueda: lee la pagina publica del hashtag de TikTok a traves
- * del lector r.jina.ai (que abre la pagina con un navegador real), porque
- * TikTok bloquea la API web desde IPs de datacenter.
+ * Respaldo de busqueda: el lector r.jina.ai abre la pagina publica de TikTok
+ * con un navegador real y devuelve el contenido en Markdown. TikTok bloquea
+ * la API web desde IPs de datacenter, pero estas paginas si abren asi.
  */
+async function jinaMarkdown(target) {
+  const res = await fetch(`https://r.jina.ai/${target}`, {
+    headers: jinaHeaders(),
+    signal: AbortSignal.timeout(45000),
+  });
+  if (res.status !== 200) throw new Error(`lector respondio HTTP ${res.status}`);
+  return res.text();
+}
+
+/** Saca los videos del Markdown del lector (enlaces, portada y texto). */
+function videosFromMarkdown(md) {
+  const found = [];
+  for (const block of String(md || '').split(/\n{2,}/)) {
+    const links = [...block.matchAll(/https:\/\/www\.tiktok\.com\/@([^/\s)]+)\/video\/(\d+)/g)];
+    if (!links.length) continue;
+    const cover = (block.match(/https:\/\/[^\s)]*tiktokcdn[^\s)]*/i) || [])[0] || null;
+    const alt = (block.match(/!\[Image \d+: ([^\]]+)\]/) || [])[1] || '';
+    const caption = block
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(
+        (line) =>
+          line &&
+          !line.includes('](') &&
+          !line.startsWith('![') &&
+          !line.startsWith('#') &&
+          !/^(Title|URL Source|Markdown Content|Warning):/.test(line)
+      )
+      .join(' ');
+    const title = cleanHtmlText(caption || alt).slice(0, 160);
+    for (const link of links) {
+      found.push({ id: link[2], username: link[1], title, cover });
+    }
+  }
+  return found;
+}
+
 async function searchViaJina(query, limit) {
   const slug = String(query)
     .replace(/^#/, '')
@@ -569,50 +606,42 @@ async function searchViaJina(query, limit) {
     .replace(/[^\p{L}\p{N}_]+/gu, '');
   if (!slug) throw new Error('texto de busqueda vacio');
 
-  const res = await fetch(`https://r.jina.ai/https://www.tiktok.com/tag/${encodeURIComponent(slug)}`, {
-    headers: jinaHeaders(),
-    signal: AbortSignal.timeout(45000),
-  });
-  const html = await res.text();
-  if (res.status !== 200 || !html) throw new Error(`lector respondio HTTP ${res.status}`);
-
-  const covers = [...html.matchAll(/<img\b[^>]*src="([^"]+)"/gi)]
-    .map((m) => m[1].replace(/&amp;/g, '&'))
-    .filter((u) => /tiktokcdn/i.test(u) && /tplv-tiktokx-origin/.test(u));
-
+  const pages = [
+    `https://www.tiktok.com/tag/${encodeURIComponent(slug)}`,
+    `https://www.tiktok.com/discover/${encodeURIComponent(slug)}`,
+  ];
   const byId = new Map();
-  for (const match of html.matchAll(/<a\b[^>]*>/gi)) {
-    const tag = match[0];
-    const href = (tag.match(/href="([^"]*\/video\/\d+[^"]*)"/i) || [])[1];
-    if (!href) continue;
-    const full = href.startsWith('http') ? href : `${ORIGIN}${href}`;
-    const id = (full.match(/\/video\/(\d+)/) || [])[1];
-    const username = (full.match(/\/@([^/]+)/) || [])[1] || null;
-    if (!id) continue;
-    const title = cleanHtmlText((tag.match(/title="([^"]*)"/i) || [])[1]);
-    const current = byId.get(id);
-    if (current) {
-      if (title && !current.title) current.title = title;
+
+  for (const page of pages) {
+    let md = '';
+    try {
+      md = await jinaMarkdown(page);
+    } catch {
       continue;
     }
-    byId.set(id, {
-      id,
-      title,
-      cover: null,
-      duration: null,
-      url: `${ORIGIN}/@${username}/video/${id}`,
-      author: { username, nickname: null },
-      stats: { plays: null, likes: null, comments: null },
-      download_url: null,
-    });
+    for (const row of videosFromMarkdown(md)) {
+      const current = byId.get(row.id);
+      if (current) {
+        if (!current.title && row.title) current.title = row.title;
+        if (!current.cover && row.cover) current.cover = row.cover;
+        continue;
+      }
+      byId.set(row.id, {
+        id: row.id,
+        title: row.title,
+        cover: row.cover,
+        duration: null,
+        url: `${ORIGIN}/@${row.username}/video/${row.id}`,
+        author: { username: row.username, nickname: null },
+        stats: { plays: null, likes: null, comments: null },
+        download_url: null,
+      });
+    }
+    if (byId.size >= limit) break;
   }
 
   const videos = [...byId.values()].slice(0, limit);
-  videos.forEach((video, index) => {
-    video.cover = covers[index] || null;
-  });
-
-  if (!videos.length) throw new Error('sin resultados en la pagina publica del hashtag');
+  if (!videos.length) throw new Error('sin resultados en las paginas publicas de TikTok');
   return videos;
 }
 
