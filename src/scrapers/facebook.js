@@ -12,7 +12,6 @@ function headers(extra = {}) {
     referer: `${FB}/`,
     ...extra,
   };
-  if (process.env.FACEBOOK_COOKIE) out.cookie = process.env.FACEBOOK_COOKIE;
   return out;
 }
 
@@ -54,7 +53,7 @@ async function resolveUrl(input) {
         method: 'GET',
         redirect: 'follow',
         headers: headers(),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(10000),
       });
       const text = await res.text();
       if (res.url && res.url !== url) url = res.url;
@@ -87,9 +86,9 @@ async function getHtml(url) {
   const res = await fetch(url, {
     headers: headers({ referer: url }),
     redirect: 'follow',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(10000),
   });
-  if (!res.ok) throw new Error(`Facebook devolvio HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return { html: await res.text(), finalUrl: res.url || url };
 }
 
@@ -97,28 +96,20 @@ async function viaFacebook(resolved, input) {
   let id = videoIdFrom(resolved) || videoIdFrom(input);
 
   if (!id && /facebook\.com/i.test(resolved)) {
-    try {
-      const { html, finalUrl } = await getHtml(resolved);
-      id = videoIdFrom(finalUrl) || videoIdFrom(html);
-    } catch (e) {
-      throw new Error(`Facebook bloqueo la redireccion: ${e.message}`);
-    }
+    const { html, finalUrl } = await getHtml(resolved);
+    id = videoIdFrom(finalUrl) || videoIdFrom(html);
   }
 
-  if (!id) throw new Error('No se encontro el ID del video (bloqueo de IP).');
+  if (!id) throw new Error('No se encontro el ID.');
 
   const { html } = await getHtml(`${FB}/video/embed?video_id=${encodeURIComponent(id)}`);
-
-  if (!html) throw new Error('Facebook no devolvio el reproductor.');
 
   const hd = findUrl(html, ['hd_src', 'browser_native_hd_url', 'playable_url_quality_hd']);
   const sd = findUrl(html, ['sd_src', 'browser_native_sd_url', 'playable_url']);
   const dash = findUrl(html, ['dash_manifest_url', 'dash_manifest']);
 
   if (!hd && !sd && !dash) {
-    const lower = html.toLowerCase();
-    const isLogin = /login|checkpoint|inicia sesi|log in/i.test(lower);
-    throw new Error(isLogin ? 'Facebook pide iniciar sesion.' : 'No se expuso un enlace MP4.');
+    throw new Error('No se expuso MP4 (bloqueo de IP).');
   }
 
   const downloadUrl = hd || sd || dash;
@@ -137,73 +128,74 @@ async function viaFacebook(resolved, input) {
   };
 }
 
-async function viaFbdown(urlOriginal) {
-  const pageUrl = 'https://fbdown.net/download.php';
-  
-  const initRes = await fetch('https://fbdown.net/', {
-    headers: headers({ referer: 'https://fbdown.net/' }),
-    signal: AbortSignal.timeout(15000)
-  });
-  const cookies = initRes.headers.get('set-cookie') || '';
-  await initRes.text();
+async function viaCobalt(urlOriginal) {
+  const apis = [
+    'https://api.cobalt.tools/api/json',
+    'https://co.wuk.sh/api/json'
+  ];
 
-  const body = new URLSearchParams();
-  body.append('URLz', urlOriginal);
+  for (const api of apis) {
+    try {
+      const res = await fetch(api, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': UA
+        },
+        body: JSON.stringify({
+          url: urlOriginal,
+          vQuality: '720'
+        }),
+        signal: AbortSignal.timeout(15000)
+      });
 
-  const res = await fetch(pageUrl, {
-    method: 'POST',
-    headers: headers({
-      'content-type': 'application/x-www-form-urlencoded',
-      'origin': 'https://fbdown.net',
-      'referer': 'https://fbdown.net/',
-      'cookie': cookies
-    }),
-    body: body.toString(),
-    signal: AbortSignal.timeout(20000)
-  });
+      if (!res.ok) continue;
+      
+      const data = await res.json();
+      
+      if (data.status === 'stream' || data.status === 'redirect') {
+        return {
+          id: 'cobalt-' + Date.now(),
+          title: 'Facebook Video (Cobalt)',
+          thumbnail: null,
+          download_url: data.url,
+          formats: [{ quality: 'hd', url: data.url }],
+          source: 'cobalt',
+        };
+      }
+      
+      if (data.status === 'picker' && data.picker && data.picker.length > 0) {
+        const best = data.picker[0].url;
+        return {
+          id: 'cobalt-' + Date.now(),
+          title: 'Facebook Video (Cobalt)',
+          thumbnail: null,
+          download_url: best,
+          formats: data.picker.map(p => ({ quality: p.type, url: p.url })),
+          source: 'cobalt',
+        };
+      }
+    } catch {}
+  }
 
-  const html = await res.text();
-
-  const hdMatch = html.match(/id="hdlink"[^>]*href="([^"]+)"/i) || html.match(/href="([^"]+)"[^>]*id="hdlink"/i);
-  const sdMatch = html.match(/id="sdlink"[^>]*href="([^"]+)"/i) || html.match(/href="([^"]+)"[^>]*id="sdlink"/i);
-
-  const hd = hdMatch ? decodeUrl(hdMatch[1]) : null;
-  const sd = sdMatch ? decodeUrl(sdMatch[1]) : null;
-
-  if (!hd && !sd) throw new Error('fbdown.net no pudo extraer el video.');
-
-  const downloadUrl = hd || sd;
-  const formats = [];
-  if (hd) formats.push({ quality: 'hd', url: hd });
-  if (sd) formats.push({ quality: 'sd', url: sd });
-
-  return {
-    id: 'fbdown-' + Date.now(),
-    title: 'Facebook video (fbdown)',
-    thumbnail: null,
-    download_url: downloadUrl,
-    formats,
-    source: 'fbdown.net',
-  };
+  throw new Error('Cobalt fallo o esta saturado.');
 }
 
 async function download(input) {
   let resolved = input;
   try {
     resolved = await resolveUrl(input);
-  } catch (e) {
-    // Si falla al resolver (ej. fb.watch), lo intentamos directo con fbdown
-    resolved = input;
-  }
+  } catch {}
 
   try {
     return await viaFacebook(resolved, input);
   } catch (errFb) {
     try {
-      return await viaFbdown(resolved);
-    } catch (errFbdown) {
+      return await viaCobalt(resolved);
+    } catch (errCobalt) {
       throw Object.assign(
-        new Error(`Error FB: ${errFb.message} | Error Fallback: ${errFbdown.message}`),
+        new Error(`FB: ${errFb.message} | Cobalt: ${errCobalt.message}`),
         { status: 502 }
       );
     }
