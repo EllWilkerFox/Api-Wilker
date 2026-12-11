@@ -12,6 +12,7 @@ const UA =
 const UA_MOBILE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 const FB = 'https://www.facebook.com';
+const GRAPH = 'https://graph.facebook.com/v27.0';
 
 /* Cabeceras de navegacion real: sin ellas Facebook responde 400 a /share/. */
 const NAV = {
@@ -81,6 +82,39 @@ function normalize(text) {
   let out = String(text || '');
   for (let pass = 0; pass < 2; pass += 1) out = decodeUrl(out.replace(/\\"/g, '"'));
   return out;
+}
+
+/** Detecta un enlace de publicacion de grupo (su ID no es un ID de video). */
+function groupPost(value) {
+  const text = decodeUrl(String(value || ''));
+  const match = text.match(/facebook\.com\/groups\/([^/"'?#]+)\/posts\/(\d{8,})/i);
+  return match ? `${FB}/groups/${match[1]}/posts/${match[2]}/` : null;
+}
+
+/**
+ * La API publica oembed de Facebook resuelve los enlaces cortos (fb.watch,
+ * share) al video real sin sesion, porque Facebook manda los cortos a login.
+ * Devuelve el enlace canonico y el titulo del video.
+ */
+async function viaOembed(url) {
+  try {
+    const res = await fetch(`${GRAPH}/oembed_video?url=${encodeURIComponent(url)}`, {
+      headers: { 'user-agent': UA, accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const html = String(data.html || '');
+    const cite = html.match(/cite="([^"]+)"/i);
+    const href = html.match(/data-href="([^"]+)"/i);
+    const link = decodeUrl(cite ? cite[1] : href ? href[1] : '').replace(/&amp;/g, '&');
+    if (!/facebook\.com\//i.test(link) || link === url) return null;
+    /* El texto del video suele ir en <p>; si falta, en el enlace del bloque. */
+    const title = html.match(/<p>([^<]+)<\/p>/i) || html.match(/<a [^>]*>([^<]+)<\/a>/i);
+    return { link, title: title ? decodeUrl(title[1]).replace(/\s+/g, ' ').trim() || null : null };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -267,22 +301,36 @@ async function download(input) {
   let id = extractId(url);
   let pageUrl = url;
   let loaded = null;
+  let shortTitle = null;
 
-  /* Enlaces cortos (share/v, share/r, fb.watch): hay que abrir la pagina. */
-  if (!id || /\/share\/|fb\.watch/i.test(url)) {
-    loaded = await loadPage(url);
+  /* Enlaces cortos (fb.watch, fb.me, share): oembed los resuelve sin sesion. */
+  if (!id || /\/share\/|fb\.watch|fb\.me/i.test(url)) {
+    const short = await viaOembed(url);
+    if (short) {
+      pageUrl = short.link;
+      shortTitle = short.title;
+      id = extractId(pageUrl);
+    }
+  }
+
+  /* Si oembed no lo resolvio, se abre la pagina (solo sirve sin muro de login). */
+  if (!id) {
+    loaded = await loadPage(pageUrl);
     pageUrl = loaded.finalUrl;
     id = extractId(pageUrl) || idFromHtml(loaded.html) || id;
   }
 
   if (!id) {
-    const hint = /fb\.watch/i.test(url)
-      ? 'Ese enlace corto de fb.watch no llevo al video (puede haber expirado o pedir sesion). Abre el video y copia el enlace del reel o de watch.'
-      : 'No se encontro el ID del video en el enlace. Usa un enlace /videos/, /reel/ o /watch/?v= de un video publico.';
+    const group = groupPost(pageUrl) || groupPost(loaded?.html);
+    const hint = group
+      ? 'Ese enlace es una publicacion de un grupo de Facebook. El video de un grupo solo se ve con una sesion iniciada: define FACEBOOK_COOKIE o copia el enlace directo del video (reel o watch).'
+      : /fb\.watch/i.test(url)
+        ? 'Ese enlace corto de fb.watch no llevo al video (puede haber expirado o pedir sesion). Abre el video y copia el enlace del reel o de watch.'
+        : 'No se encontro el ID del video en el enlace. Usa un enlace /videos/, /reel/ o /watch/?v= de un video publico.';
     throw Object.assign(new Error(hint), { status: 422 });
   }
 
-  const meta = loaded ? pageMeta(loaded.html) : { title: null, thumbnail: null };
+  const meta = loaded ? pageMeta(loaded.html) : { title: shortTitle, thumbnail: null };
   const hrefs = [
     /\/reel\//i.test(pageUrl) ? `${FB}/reel/${id}/` : `${FB}/watch/?v=${id}`,
     `${FB}/watch/?v=${id}`,
