@@ -645,7 +645,105 @@ async function searchViaJina(query, limit) {
   return videos;
 }
 
+/** Revisa que el enlace MP4 responda de verdad antes de entregarlo. */
+async function playable(link) {
+  try {
+    const res = await fetch(link, {
+      headers: { 'user-agent': UA, range: 'bytes=0-1' },
+      signal: AbortSignal.timeout(8000),
+    });
+    return res.status === 200 || res.status === 206;
+  } catch {
+    return false;
+  }
+}
+
+/** Pide a tikwm los datos de un video por su enlace (sin marca de agua). */
+async function tikwmVideo(url) {
+  const api = `${TIKWM}/api/?url=${encodeURIComponent(url)}`;
+  const res = await tiktokFetch(api, {
+    headers: browserHeaders({ accept: 'application/json, text/plain, */*', referer: `${TIKWM}/` }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const text = await res.text();
+  if (!text.trim().startsWith('{')) throw new Error(`tikwm bloqueo la peticion (HTTP ${res.status})`);
+  const body = JSON.parse(text);
+  if (body.code !== 0 || !body.data) throw new Error(body.msg || 'tikwm no encontro el video');
+  return body.data;
+}
+
+/**
+ * Completa cada resultado con su enlace MP4 real, titulo y estadisticas.
+ * Los respaldos de busqueda devuelven videos sin enlace, asi que se resuelve
+ * cada uno por separado con un limite de tiempo y de peticiones a la vez.
+ */
+/** Busca el MP4 de un resultado y completa sus datos. Devuelve true si hay enlace. */
+async function resolveItem(item) {
+  try {
+    const data = await tikwmVideo(item.url);
+    const candidate = data.play || data.hdplay || data.wmplay || null;
+    if (candidate && (await playable(candidate))) {
+      item.download_url = candidate;
+      if (!item.title) item.title = data.title || '';
+      if (!item.cover) item.cover = data.cover || data.origin_cover || null;
+      item.duration = item.duration || Number(data.duration) || null;
+      if (data.author) {
+        if (!item.author.username) item.author.username = data.author.unique_id || null;
+        if (!item.author.nickname) item.author.nickname = data.author.nickname || null;
+      }
+      item.stats = {
+        plays: data.play_count ?? item.stats.plays,
+        likes: data.digg_count ?? item.stats.likes,
+        comments: data.comment_count ?? item.stats.comments,
+      };
+      return true;
+    }
+  } catch {
+    /* se prueba el respaldo ssstik */
+  }
+
+  try {
+    const fallback = await downloadFromSsstik(item.url);
+    const candidate = fallback.download_url || fallback.hd || null;
+    if (candidate && (await playable(candidate))) {
+      item.download_url = candidate;
+      return true;
+    }
+  } catch {
+    /* sin enlace para ese video */
+  }
+  return false;
+}
+
+async function enrichResults(videos) {
+  const pending = videos.filter((item) => !item.download_url && item.url && item.author.username);
+  if (!pending.length) return videos;
+
+  const deadline = Date.now() + 32000;
+
+  // Primera pasada en paralelo; tikwm limita las peticiones simultaneas.
+  let next = 0;
+  const worker = async () => {
+    while (next < pending.length && Date.now() < deadline) {
+      await resolveItem(pending[next++]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, pending.length) }, worker));
+
+  // Segunda pasada de a uno para los que quedaron sin enlace.
+  for (const item of pending.filter((row) => !row.download_url)) {
+    if (Date.now() > deadline) break;
+    await resolveItem(item);
+  }
+  return videos;
+}
+
 async function search(query, count = 12) {
+  const videos = await searchRaw(query, count);
+  return enrichResults(videos);
+}
+
+async function searchRaw(query, count = 12) {
   if (!query) throw new Error('Falta el parametro q (texto a buscar).');
   const keyword = String(query).trim().slice(0, 120);
   const limit = Math.min(Math.max(parseInt(count, 10) || 12, 1), 30);
