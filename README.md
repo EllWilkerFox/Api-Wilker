@@ -20,20 +20,6 @@ npm start
 Requisitos: **Node.js 18+**. `ffmpeg-static` trae el binario de ffmpeg para convertir el MP3
 (si falla la descarga del binario, el MP3 responderá 503; reinstala con `npm install ffmpeg-static`).
 
-Variables opcionales:
-
-| Variable            | Uso                                                        |
-|---------------------|------------------------------------------------------------|
-| `PORT`              | Puerto del servidor (default `3000`)                       |
-| `PUBLIC_URL`        | URL pública para los enlaces de descarga                   |
-| `TIKTOK_PROXY_URL`  | Proxy residencial opcional para TikTok (`http://user:pass@host:port`) |
-| `TIKTOK_COOKIE`     | Cookies de TikTok opcionales para buscar desde IPs bloqueadas |
-| `FACEBOOK_COOKIE`   | Cookies de Facebook opcionales para videos con restricción |
-| `YOUTUBE_COOKIE`    | Cookies de YouTube (Netscape o header `Cookie`) para evitar el bloqueo "Sign in to confirm you're not a bot" en Render |
-| `YOUTUBE_PROXY_URL` | Proxy residencial opcional para YouTube (`http://user:pass@host:port`) |
-| `UPSTASH_REDIS_REST_URL` | URL REST de la base de datos Upstash |
-| `UPSTASH_REDIS_REST_TOKEN` | Token REST de la base de datos Upstash |
-
 Los datos se guardan en `data/db.json` (usuarios, sesiones, cuotas) y las fotos en `public/avatars/`.
 
 ### Base de datos Upstash Redis (gratis)
@@ -54,23 +40,7 @@ comandos en cada petición. Si el token es de solo lectura, no podrá guardar. S
 variables, sigue funcionando con `data/db.json`.
 
 Las fotos de perfil siguen en `public/avatars/`, igual que antes.
-
 ---
-
-## 2. Cuenta del owner (admin)
-
-```
-Correo:      dv000000000
-Contraseña:  dv000000000
-```
-
-Al crear el servidor esa cuenta se crea sola y **siempre entra como admin**:
-
-- Solicitudes **ilimitadas** en todos los endpoints.
-- Ve la lista completa de usuarios registrados.
-- Puede cambiar plan (premium / pro / superpro), añadir o fijar coins, cambiar nombre, correo y contraseña,
-  **ver la contraseña actual de cada usuario**, suspender y **eliminar cuentas**.
-
 Las cuentas Free tienen **100 solicitudes por endpoint por día**; el contador se reinicia a las
 **00:00 UTC** (24 h).
 
@@ -89,92 +59,8 @@ El panel (perfil, tienda, admin) usa el token de sesión (`Authorization: Bearer
 
 ### Cuentas
 
-| Método | Ruta                  | Descripción                              |
-|--------|-----------------------|------------------------------------------|
-| POST   | `/api/auth/register`  | `{username,email,password}` → crea cuenta y devuelve API key |
-| POST   | `/api/auth/login`     | `{email,password}` → token de sesión     |
-| POST   | `/api/auth/logout`    | Cierra la sesión                          |
-| GET    | `/api/me`             | Perfil + cuota                           |
-| PATCH  | `/api/me`             | Cambiar nombre / bio                     |
-| POST   | `/api/me/password`    | `{currentPassword,newPassword}` — 1 cambio cada 24 h |
-| PUT    | `/api/me/avatar`      | `{dataUrl}` foto desde la galería        |
-| POST   | `/api/me/apikey`      | Cambiar API key (Free: 1 vez; planes pagos: ilimitado) |
-
-### Tienda
-
-| Método | Ruta                 | Descripción                                    |
-|--------|----------------------|------------------------------------------------|
-| GET    | `/api/shop`          | Planes y paquetes de coins                      |
-| POST   | `/api/shop/coins`    | `{packId}` → enlace de WhatsApp con el mensaje de compra |
-| POST   | `/api/shop/plan`     | `{plan}` → paga con coins y activa el plan 30 días |
-
 **Coins → WhatsApp:** al comprar, el servidor arma el mensaje
 `"Hola, soy USUARIO (correo) de API Wilker. Quiero comprar N coins..."` y abre `wa.me/584125877491`.
-
-### Admin (solo owner)
-
-| Método | Ruta                            | Descripción                        |
-|--------|---------------------------------|------------------------------------|
-| GET    | `/api/admin/stats`              | Totales de la API                  |
-| GET    | `/api/admin/users`              | Usuarios registrados + su cuota     |
-| PATCH  | `/api/admin/users/:id`          | `{plan, coins, addCoins, role, banned, username, email, password, planExpiresAt}` |
-| POST   | `/api/admin/users/:id/coins`    | `{amount}` suma o resta coins      |
-| DELETE | `/api/admin/users/:id`          | Elimina la cuenta                   |
-
----
-
-## 4. Endpoints de descarga y búsqueda
-
-Respuesta estándar:
-
-```json
-{
-  "status": true,
-  "creator": "DvWilkerOFC",
-  "endpoint": "ytmp3",
-  "quota": { "used": 3, "limit": 100, "remaining": 97, "resetsAt": "2026-12-08T00:00:00.000Z" },
-  "result": { }
-}
-```
-
-| Categoría | Endpoint | Descripción |
-|-----------|----------|-------------|
-| YouTube | `GET /api/download/youtube/info?url=` | Metadatos del video y **formatos disponibles** (audio y video), cada uno con su enlace de descarga |
-| YouTube | `GET /api/download/ytmp3?url=` | Audio **MP3** (128 kbps). Devuelve `download_url` |
-| YouTube | `GET /api/download/ytmp4?url=&quality=` | Video **MP4** con audio, de 144p a 2160p (por defecto 720p) |
-| TikTok | `GET /api/download/tiktok?url=` | Scraper directo de tiktok.com (respaldo tikwm si TikTok bloquea la IP): sin marca de agua, HD, audio y fotos de carrusel |
-| TikTok | `GET /api/search/tiktok?q=&count=` | Búsqueda en TikTok (firmada + respaldo tikwm); desde IP de datacenter necesita `TIKTOK_COOKIE` o `TIKTOK_PROXY_URL` |
-| Facebook | `GET /api/download/facebook?url=` | Video público de Facebook o Reel en MP4, con enlace HD y SD |
-| Brat | `GET /api/brat?text=` | Imagen PNG 1000×1000, fondo blanco y texto negro |
-| Brat | `GET /api/bratvideo?text=` | Video MP4 de 3 segundos con el mismo estilo brat |
-| Pinterest | `GET /api/download/pinterest?url=` | Imagen original o video MP4 |
-| Pinterest | `GET /api/search/pinterest?q=&count=` | Búsqueda de pins |
-| Spotify | `GET /api/download/spotify?url=` | MP3 + portada (catálogo libre emparejado) |
-| Spotify | `GET /api/search/spotify?q=` | Búsqueda de pistas descargables |
-| Música | `GET /api/music/playlist` | Playlist de reggaetón del reproductor |
-| Música | `GET /api/music/trending?genre=Reggaeton` | Tendencias |
-| Música | `GET /api/music/search?q=` | Canserbero, Neutro Shorty, Hades 66, Yan Block… |
-| Sistema | `GET /api/health`, `/api/leaderboard`, `/api/catalog` | Estado, top 5 y documentación |
-
-Ejemplos:
-
-```bash
-# MP3
-curl -s "http://localhost:3000/api/download/ytmp3?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ&apikey=TU_KEY"
-curl -s "http://localhost:3000/api/download/youtube/info?url=https://youtu.be/dQw4w9WgXcQ&apikey=TU_KEY"
-curl -s "http://localhost:3000/api/download/ytmp4?url=https://youtu.be/dQw4w9WgXcQ&quality=1080&apikey=TU_KEY"
-
-# TikTok sin marca de agua
-curl -s "http://localhost:3000/api/download/tiktok?url=https://www.tiktok.com/@scout2015/video/6718335390845095173&apikey=TU_KEY"
-
-# Ranking
-curl -s "http://localhost:3000/api/leaderboard"
-```
-
-En el panel, cada endpoint tiene **Copiar comando**, **Copiar URL** y **Probar ahora** (ejecuta la llamada real
-y muestra el JSON o el enlace de descarga).
-
----
 
 ## 5. Planes y precios
 
