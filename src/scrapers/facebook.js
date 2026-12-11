@@ -73,6 +73,17 @@ function decodeUrl(value) {
 }
 
 /**
+ * Facebook guarda los MP4 dentro de JSON que a veces viene doblemente escapado
+ * (\"browser_native_hd_url\":\"https:\\/\\/...\"). Se deshace dos niveles para
+ * que los nombres de los campos se puedan leer con un regex normal.
+ */
+function normalize(text) {
+  let out = String(text || '');
+  for (let pass = 0; pass < 2; pass += 1) out = decodeUrl(out.replace(/\\"/g, '"'));
+  return out;
+}
+
+/**
  * Abre un enlace de Facebook con cabeceras moviles. Sigue las redirecciones
  * a mano para detectar el muro de login (sobre todo en los enlaces fb.watch).
  */
@@ -173,9 +184,25 @@ function findUrl(html, names) {
 }
 
 function readUrls(html) {
-  const hd = findUrl(html, ['hd_src', 'browser_native_hd_url', 'playable_url_quality_hd']);
-  const sd = findUrl(html, ['sd_src', 'browser_native_sd_url', 'playable_url']);
+  const text = normalize(html);
+  const hd = findUrl(text, ['hd_src', 'browser_native_hd_url', 'playable_url_quality_hd']);
+  const sd = findUrl(text, ['sd_src', 'browser_native_sd_url', 'playable_url']);
   return { hd, sd, all: [...new Set([...hd, ...sd])] };
+}
+
+/** Lee los MP4 de la pagina publica del video (reel, watch o /videos/). */
+async function viaPage(url) {
+  try {
+    const res = await fetch(url, {
+      headers: headers(NAV, false),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000),
+    });
+    const html = await res.text();
+    return readUrls(html);
+  } catch {
+    return { hd: [], sd: [], all: [] };
+  }
 }
 
 /** Lee los MP4 del reproductor plugins/video.php con el enlace del video. */
@@ -284,6 +311,17 @@ async function download(input) {
       sdCandidates.push(...found.sd);
     } catch (err) {
       errors.push(`embed: ${err.message}`);
+    }
+  }
+
+  /* Muchos reels no salen en el reproductor, pero la pagina si trae los MP4. */
+  if (!hdCandidates.length && !sdCandidates.length) {
+    const pages = [pageUrl, `${FB}/watch/?v=${id}`, `${FB}/reel/${id}/`];
+    for (const page of pages.filter((value, index, list) => list.indexOf(value) === index)) {
+      const found = await viaPage(page);
+      hdCandidates.push(...found.hd);
+      sdCandidates.push(...found.sd);
+      if (hdCandidates.length || sdCandidates.length) break;
     }
   }
 
