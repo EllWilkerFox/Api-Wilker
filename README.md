@@ -226,9 +226,12 @@ para bots/revendedores.
   `TIKTOK_COOKIE` con las cookies de una sesión iniciada (gratis) o `TIKTOK_PROXY_URL` con un proxy
   HTTP(S) residencial. Probado y descartado: **Tor no sirve** para TikTok (sus salidas reciben la página
   WAF y la API sigue vacía).
-- **Facebook**: usa el reproductor `video/embed` público de Facebook, que expone `hd_src` y `sd_src`
-  (MP4 de fbcdn) sin API de terceros. Funciona con videos y Reels públicos; para contenido con inicio de
-  sesión puedes definir `FACEBOOK_COOKIE`.
+- **Facebook**: resuelve el enlace (`watch`, `reel`, `videos`, `share/v`, `share/r`) hasta el ID del
+  video y lee `hd_src`/`sd_src` (MP4 de fbcdn) de los reproductores públicos `plugins/video.php` y
+  `video/embed`, sin API de terceros. Los enlaces `/share/` se abren con cabeceras de móvil porque
+  Facebook responde error 400 al agente de escritorio. Verifica que el MP4 responda antes de devolverlo.
+  Funciona con videos y Reels públicos; para contenido con inicio de sesión puedes definir
+  `FACEBOOK_COOKIE`. Los enlaces `fb.watch` pueden pedir sesión según la IP del servidor.
 - **Pinterest**: usa la API interna de Pinterest con cookie + CSRF (búsqueda y pins). Si Pinterest cambia
   el esquema, hay respaldo por HTML y oEmbed.
 - **Spotify**: no se distribuye audio protegido por DRM; se entrega la versión del catálogo libre
