@@ -12,17 +12,34 @@ const HEADERS = {
   accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
 };
 
+/* Cache en memoria de descargas recientes: la misma pista responde al instante. */
+const RESULT_TTL = 10 * 60 * 1000;
+const RESULT_MAX = 500;
+const resultCache = new Map();
+
+function cacheGet(id) {
+  const entry = resultCache.get(id);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > RESULT_TTL) {
+    resultCache.delete(id);
+    return null;
+  }
+  return entry.data;
+}
+
+function cacheSet(id, data) {
+  if (resultCache.size >= RESULT_MAX) {
+    const oldest = resultCache.keys().next().value;
+    resultCache.delete(oldest);
+  }
+  resultCache.set(id, { ts: Date.now(), data });
+}
+
 function extractTrackId(input) {
   const raw = String(input || '').trim();
   if (!raw) return null;
   if (/^[A-Za-z0-9]{22}$/.test(raw)) return raw;
   const m = raw.match(/track\/([A-Za-z0-9]{22})/);
-  return m ? m[1] : null;
-}
-
-function extractPlaylistId(input) {
-  const raw = String(input || '').trim();
-  const m = raw.match(/playlist\/([A-Za-z0-9]{22})/);
   return m ? m[1] : null;
 }
 
@@ -62,28 +79,6 @@ async function getEmbedInfo(id) {
   };
 }
 
-async function getPlaylistTracks(id) {
-  const res = await fetch(
-    `https://open.spotify.com/embed/playlist/${id}`,
-    { headers: HEADERS, signal: AbortSignal.timeout(20000) }
-  );
-  if (!res.ok) throw new Error(`Playlist HTTP ${res.status}`);
-  const html = await res.text();
-
-  const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-  const name = titleMatch ? titleMatch[1].replace(/\|\s*Spotify\s*$/i, '').trim() : `Playlist ${id}`;
-
-  const trackIds = [...new Set([...html.matchAll(/track\/([A-Za-z0-9]{22})/g)].map((m) => m[1]))];
-
-  const tracks = [];
-  for (const tid of trackIds.slice(0, 30)) {
-    try {
-      tracks.push(await getEmbedInfo(tid));
-    } catch {}
-  }
-  return { id, name, tracks };
-}
-
 async function viaSpotifyDown(id) {
   const res = await fetch(
     `https://api.spotifydown.com/download/${id}`,
@@ -93,7 +88,7 @@ async function viaSpotifyDown(id) {
         origin: 'https://spotifydown.com',
         referer: 'https://spotifydown.com/',
       },
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(12000),
     }
   );
   if (!res.ok) throw new Error(`spotifydown HTTP ${res.status}`);
@@ -118,7 +113,7 @@ async function viaSpotifyDownloader(id) {
         origin: 'https://spotify-downloader.com',
         referer: 'https://spotify-downloader.com/',
       },
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(12000),
     }
   );
   if (!res.ok) throw new Error(`spotify-downloader HTTP ${res.status}`);
@@ -156,6 +151,30 @@ async function viaYoutubeFallback(id) {
   };
 }
 
+function raceEngines(id, motores) {
+  return new Promise((resolve, reject) => {
+    let pending = motores.length;
+    const errors = [];
+    const fallo = (msg) => {
+      errors.push(msg);
+      if (--pending === 0) {
+        reject(Object.assign(new Error(errors.join(' | ')), { errors }));
+      }
+    };
+    for (const { nombre, fn } of motores) {
+      Promise.resolve()
+        .then(fn)
+        .then(
+          (r) => {
+            if (r?.downloadUrl) resolve(r);
+            else fallo(`${nombre}: sin downloadUrl`);
+          },
+          (e) => fallo(`${nombre}: ${e.message}`)
+        );
+    }
+  });
+}
+
 async function download(input) {
   const id = extractTrackId(input);
   if (!id) {
@@ -165,47 +184,49 @@ async function download(input) {
     );
   }
 
-  const motores = [
-    { nombre: 'spotifydown', fn: () => viaSpotifyDown(id) },
-    { nombre: 'spotify-downloader', fn: () => viaSpotifyDownloader(id) },
-    { nombre: 'youtube-fallback', fn: () => viaYoutubeFallback(id) },
-  ];
+  const cached = cacheGet(id);
+  if (cached) return { ...cached, cached: true };
 
   const errors = [];
-  for (const { nombre, fn } of motores) {
+  let r = null;
+  try {
+    /* Los dos motores externos van en paralelo: gana el que responda primero. */
+    r = await raceEngines(id, [
+      { nombre: 'spotifydown', fn: () => viaSpotifyDown(id) },
+      { nombre: 'spotify-downloader', fn: () => viaSpotifyDownloader(id) },
+    ]);
+  } catch (e) {
+    errors.push(...(e.errors || [e.message]));
+  }
+
+  if (!r) {
     try {
-      const r = await fn();
+      r = await viaYoutubeFallback(id);
       if (!r?.downloadUrl) throw new Error('sin downloadUrl');
-      return {
-        id,
-        title: r.title || `Track ${id}`,
-        artist: r.artist || '',
-        thumbnail: r.thumbnail,
-        duration: r.duration,
-        download_url: r.downloadUrl,
-        source: r.source,
-        url: `https://open.spotify.com/track/${id}`,
-      };
     } catch (e) {
-      errors.push(`${nombre}: ${e.message}`);
+      errors.push(`youtube-fallback: ${e.message}`);
     }
   }
 
-  throw Object.assign(
-    new Error(`No se pudo descargar el track. ${errors.join(' | ')}`),
-    { status: 502 }
-  );
-}
-
-async function playlist(input) {
-  const id = extractPlaylistId(input);
-  if (!id) {
+  if (!r) {
     throw Object.assign(
-      new Error('URL de playlist inválida.'),
-      { status: 400 }
+      new Error(`No se pudo descargar el track. ${errors.join(' | ')}`),
+      { status: 502 }
     );
   }
-  return await getPlaylistTracks(id);
+
+  const result = {
+    id,
+    title: r.title || `Track ${id}`,
+    artist: r.artist || '',
+    thumbnail: r.thumbnail,
+    duration: r.duration,
+    download_url: r.downloadUrl,
+    source: r.source,
+    url: `https://open.spotify.com/track/${id}`,
+  };
+  cacheSet(id, result);
+  return result;
 }
 
 async function search(query, limit = 10) {
@@ -245,10 +266,8 @@ async function search(query, limit = 10) {
 
 module.exports = {
   download,
-  playlist,
   search,
   extractTrackId,
-  extractPlaylistId,
   extractAlbumId,
   getEmbedInfo,
 };

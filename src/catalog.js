@@ -194,16 +194,6 @@ const ENDPOINTS = [
     quota: true,
   },
   {
-    id: 'spotifyplaylist',
-    category: 'spotify',
-    method: 'GET',
-    path: '/api/download/spotify/playlist',
-    name: 'Spotify Playlist',
-    description: 'Devuelve el nombre de una playlist de Spotify y sus primeras 30 pistas con portada.',
-    params: [{ name: 'url', required: true, description: 'URL de playlist' }],
-    quota: true,
-  },
-  {
     id: 'spotifysearch',
     category: 'spotify',
     method: 'GET',
