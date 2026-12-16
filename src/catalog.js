@@ -46,7 +46,7 @@ const CATEGORIES = [
     name: 'Spotify',
     emoji: '\u{1F3A7}',
     color: '#1db954',
-    description: 'Descarga la pista y su portada (fuente libre emparejada).',
+    description: 'Descarga el MP3 de una pista de Spotify y su portada.'
   },
   {
     id: 'system',
@@ -189,8 +189,18 @@ const ENDPOINTS = [
     method: 'GET',
     path: '/api/download/spotify',
     name: 'Spotify Download',
-    description: 'Descarga MP3 + portada de una pista de Spotify usando el catalogo libre emparejado.',
-    params: [{ name: 'url', required: true, description: 'URL de pista, album o playlist' }],
+    description: 'Descarga el MP3 y la portada de una pista de Spotify.',
+    params: [{ name: 'url', required: true, description: 'URL de pista o ID de 22 caracteres' }],
+    quota: true,
+  },
+  {
+    id: 'spotifyplaylist',
+    category: 'spotify',
+    method: 'GET',
+    path: '/api/download/spotify/playlist',
+    name: 'Spotify Playlist',
+    description: 'Devuelve el nombre de una playlist de Spotify y sus primeras 30 pistas con portada.',
+    params: [{ name: 'url', required: true, description: 'URL de playlist' }],
     quota: true,
   },
   {
@@ -199,7 +209,7 @@ const ENDPOINTS = [
     method: 'GET',
     path: '/api/search/spotify',
     name: 'Spotify Search',
-    description: 'Busca pistas y devuelve su version descargable.',
+    description: 'Busca pistas de Spotify por palabra clave.',
     params: [{ name: 'q', required: true, description: 'Cancion o artista' }],
     quota: true,
   },

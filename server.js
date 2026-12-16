@@ -1004,6 +1004,15 @@ app.get(
 );
 
 app.get(
+  '/api/download/spotify/playlist',
+  ...publicEndpoint('spotifyplaylist', async (req) => {
+    const url = req.query.url || req.query.q || req.query.id;
+    if (!url) throw Object.assign(new Error('Falta el parametro url (enlace de playlist de Spotify).'), { status: 400 });
+    return spotify.playlist(url);
+  })
+);
+
+app.get(
   '/api/search/spotify',
   ...publicEndpoint('spotifysearch', async (req) => {
     const q = req.query.q || req.query.query;
