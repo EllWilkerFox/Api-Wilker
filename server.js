@@ -937,15 +937,16 @@ app.get(
   asyncRoute((req, res) => streamYoutubeFile(req, res, 'mp4'))
 );
 
-app.get(
-  '/api/search/youtube',
-  asyncRoute(async (req, res) => {
-    const q = req.query.q || req.query.query || req.query.keywords;
-    if (!q) return fail(res, 400, 'Falta el parametro q.');
-    const tracks = await youtube.search(q, req.query.limit);
-    ok(res, { query: q, count: tracks.length, videos: tracks });
-  })
-);
+const ytsearchHandler = asyncRoute(async (req, res) => {
+  const q = req.query.q || req.query.query || req.query.keywords;
+  if (!q) return fail(res, 400, 'Falta el parametro q.');
+  const tracks = await youtube.search(q, req.query.limit || req.query.count);
+  ok(res, { query: q, count: tracks.length, videos: tracks });
+});
+
+app.get('/api/search/youtube', ytsearchHandler);
+app.get('/api/ytsearch', ytsearchHandler);
+app.get('/api/search/ytsearch', ytsearchHandler);
 
 app.get(
   '/api/download/tiktok',

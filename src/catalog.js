@@ -97,9 +97,13 @@ const ENDPOINTS = [
     category: 'youtube',
     method: 'GET',
     path: '/api/search/youtube',
+    aliases: ['/api/ytsearch', '/api/search/ytsearch'],
     name: 'YouTube Search',
-    description: 'Busca videos de YouTube por palabra clave.',
-    params: [{ name: 'q', required: true, description: 'Texto a buscar' }],
+    description: 'Busca videos de YouTube por palabra clave. Tambien disponible en /api/ytsearch y /api/search/ytsearch.',
+    params: [
+      { name: 'q', required: true, description: 'Texto a buscar' },
+      { name: 'limit', required: false, description: 'Cantidad de resultados (1-50, por defecto 20)' },
+    ],
     quota: false,
   },
   /* -------------------------------- TikTok ------------------------------ */
